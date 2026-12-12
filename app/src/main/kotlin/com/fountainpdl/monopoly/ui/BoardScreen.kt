@@ -3,6 +3,7 @@ package com.fountainpdl.monopoly.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,16 +11,20 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,20 +51,25 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fountainpdl.monopoly.engine.Action
+import com.fountainpdl.monopoly.engine.Ai
 import com.fountainpdl.monopoly.engine.Board
+import com.fountainpdl.monopoly.engine.CardSpace
 import com.fountainpdl.monopoly.engine.ColorGroup
 import com.fountainpdl.monopoly.engine.Corner
 import com.fountainpdl.monopoly.engine.CornerKind
-import com.fountainpdl.monopoly.engine.CardSpace
 import com.fountainpdl.monopoly.engine.Currency
 import com.fountainpdl.monopoly.engine.DeckType
 import com.fountainpdl.monopoly.engine.GameState
+import com.fountainpdl.monopoly.engine.Phase
 import com.fountainpdl.monopoly.engine.Player
 import com.fountainpdl.monopoly.engine.Railroad
 import com.fountainpdl.monopoly.engine.Space
 import com.fountainpdl.monopoly.engine.Street
 import com.fountainpdl.monopoly.engine.Tax
 import com.fountainpdl.monopoly.engine.Utility
+import com.fountainpdl.monopoly.engine.purchasePrice
+import kotlinx.coroutines.delay
 
 private val groupColors = mapOf(
     ColorGroup.BROWN to Color(0xFF8B5A2B),
@@ -86,9 +96,18 @@ private fun cellFor(i: Int): Pair<Int, Int> = when {
 }
 
 @Composable
-fun BoardScreen(state: GameState, onExit: () -> Unit) {
+fun BoardScreen(state: GameState, onAction: (Action) -> Unit, onExit: () -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+
+    // Computer players act on their own after a short pause.
+    LaunchedEffect(state) {
+        val p = state.players[state.currentPlayerId]
+        if (Ai.isAi(p.kind) && state.phase != Phase.GAME_OVER) {
+            delay(700)
+            Ai.choose(state)?.let { onAction(it) }
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         Box(
@@ -114,8 +133,75 @@ fun BoardScreen(state: GameState, onExit: () -> Unit) {
             )
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp)) {
-            state.players.forEach { PlayerRow(it, state.config.currency) }
+            TurnPanel(state, onAction)
+            state.players.forEach { PlayerRow(it, state.config.currency, it.id == state.currentPlayerId) }
+            Spacer(Modifier.height(8.dp))
+            Text("Recent", color = FP.Water, fontWeight = FontWeight.Medium)
+            state.log.takeLast(6).reversed().forEach {
+                Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             TextButton(onClick = onExit) { Text("Leave game") }
+        }
+    }
+}
+
+@Composable
+private fun TurnPanel(state: GameState, onAction: (Action) -> Unit) {
+    val p = state.players[state.currentPlayerId]
+    val cur = state.config.currency
+    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        if (state.phase == Phase.GAME_OVER) {
+            val w = state.players.firstOrNull { it.id == state.winnerId }
+            Text("${w?.name ?: "Nobody"} wins!", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = FP.Gold)
+            return@Column
+        }
+        Text("${p.name}'s turn", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = FP.Gold)
+        state.lastRoll?.let { Text("Last roll: ${it.a} + ${it.b} = ${it.total}") }
+        Spacer(Modifier.height(8.dp))
+        if (Ai.isAi(p.kind)) {
+            Text("Thinking...", color = FP.Water)
+            return@Column
+        }
+        when (state.phase) {
+            Phase.AWAIT_ROLL -> {
+                if (p.inJail) {
+                    Text("In jail (turn ${p.jailTurns + 1} of 3)", color = FP.Water)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (p.cash >= state.config.jailFine) {
+                            OutlinedButton(onClick = { onAction(Action.PayJailFine) }) {
+                                Text("Pay ${cur.format(state.config.jailFine)}")
+                            }
+                        }
+                        if (p.jailCards > 0) {
+                            OutlinedButton(onClick = { onAction(Action.UseJailCard) }) { Text("Use card") }
+                        }
+                    }
+                }
+                Button(
+                    onClick = { onAction(Action.RollDice) },
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                ) { Text(if (p.inJail) "Roll for doubles" else "Roll dice", fontSize = 18.sp) }
+            }
+            Phase.AWAIT_BUY_DECISION -> {
+                val sp = Board.spaces[p.position]
+                val price = sp.purchasePrice() ?: 0
+                Text("${sp.name} is for sale: ${cur.format(price)}")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { onAction(Action.BuyProperty) }, modifier = Modifier.weight(1f)) {
+                        Text("Buy")
+                    }
+                    OutlinedButton(onClick = { onAction(Action.DeclineProperty) }, modifier = Modifier.weight(1f)) {
+                        Text("Skip")
+                    }
+                }
+            }
+            Phase.AWAIT_END_TURN -> {
+                Button(
+                    onClick = { onAction(Action.EndTurn) },
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                ) { Text("End turn", fontSize = 18.sp) }
+            }
+            else -> {}
         }
     }
 }
@@ -130,7 +216,11 @@ private fun BoardCanvas(state: GameState, modifier: Modifier) {
 
         drawRect(FP.Deep, Offset.Zero, Size(side, side))
         drawRect(FP.Deeper, Offset(cell, cell), Size(side - 2 * cell, side - 2 * cell))
-        for (sp in Board.spaces) drawSpace(sp, cell, tm, currency)
+        for (sp in Board.spaces) {
+            val ownerId = state.properties[sp.index]?.ownerId
+            val ownerColor = ownerId?.let { tokenColors[state.players[it].tokenId % tokenColors.size] }
+            drawSpace(sp, cell, tm, currency, ownerColor)
+        }
         drawCenter(side, cell, tm)
 
         for (p in state.players) {
@@ -145,7 +235,13 @@ private fun BoardCanvas(state: GameState, modifier: Modifier) {
     }
 }
 
-private fun DrawScope.drawSpace(sp: Space, cell: Float, tm: TextMeasurer, currency: Currency) {
+private fun DrawScope.drawSpace(
+    sp: Space,
+    cell: Float,
+    tm: TextMeasurer,
+    currency: Currency,
+    ownerColor: Color?,
+) {
     val (cx, cy) = cellFor(sp.index)
     val x = cx * cell
     val y = cy * cell
@@ -205,6 +301,12 @@ private fun DrawScope.drawSpace(sp: Space, cell: Float, tm: TextMeasurer, curren
         maxLines = 4,
         size = Size(rw - 4f, rh - 4f),
     )
+
+    if (ownerColor != null) {
+        val c = Offset(x + cell - cell * 0.14f, y + cell - cell * 0.14f)
+        drawCircle(Color.White, cell * 0.11f, c)
+        drawCircle(ownerColor, cell * 0.08f, c)
+    }
 }
 
 private fun DrawScope.drawCenter(side: Float, cell: Float, tm: TextMeasurer) {
@@ -215,7 +317,6 @@ private fun DrawScope.drawCenter(side: Float, cell: Float, tm: TextMeasurer) {
     val sub = tm.measure("MONOPOLY", TextStyle(fontSize = 26.sp, color = Color.White, fontWeight = FontWeight.Black))
     drawText(sub, topLeft = Offset(mid.x - sub.size.width / 2f, mid.y - cell * 3.4f + title.size.height))
 
-    // fountain: basin, stem, water jets
     drawOval(FP.Gold, Offset(mid.x - cell * 1.7f, mid.y + cell * 0.5f), Size(cell * 3.4f, cell * 1.1f))
     drawOval(FP.Water.copy(alpha = 0.85f), Offset(mid.x - cell * 1.4f, mid.y + cell * 0.62f), Size(cell * 2.8f, cell * 0.7f))
     drawRect(FP.Gold, Offset(mid.x - cell * 0.12f, mid.y - cell * 0.7f), Size(cell * 0.24f, cell * 1.4f))
@@ -229,12 +330,16 @@ private fun DrawScope.drawCenter(side: Float, cell: Float, tm: TextMeasurer) {
 }
 
 @Composable
-private fun PlayerRow(p: Player, currency: Currency) {
+private fun PlayerRow(p: Player, currency: Currency, isCurrent: Boolean) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(18.dp).background(tokenColors[p.tokenId % tokenColors.size], CircleShape))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(p.name, fontWeight = FontWeight.Bold)
+            Text(
+                if (p.bankrupt) "${p.name} (bankrupt)" else p.name,
+                fontWeight = if (isCurrent) FontWeight.Black else FontWeight.Bold,
+                color = if (isCurrent) FP.Gold else Color.White,
+            )
             Text(kindLabel(p.kind), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text(currency.format(p.cash), fontWeight = FontWeight.Bold, color = FP.Gold)

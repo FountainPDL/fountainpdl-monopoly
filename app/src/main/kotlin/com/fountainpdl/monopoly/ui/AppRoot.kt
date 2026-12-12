@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.fountainpdl.monopoly.engine.Engine
 import com.fountainpdl.monopoly.engine.GameState
 
 private sealed interface Screen {
@@ -25,7 +26,11 @@ fun AppRoot() {
         }
         is Screen.InGame -> {
             BackHandler { screen = Screen.Home }
-            BoardScreen(state = s.state, onExit = { screen = Screen.Home })
+            BoardScreen(
+                state = s.state,
+                onAction = { a -> screen = Screen.InGame(Engine.apply(s.state, a)) },
+                onExit = { screen = Screen.Home },
+            )
         }
     }
 }

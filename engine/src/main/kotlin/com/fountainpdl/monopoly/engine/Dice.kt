@@ -1,7 +1,9 @@
 package com.fountainpdl.monopoly.engine
 
 import kotlin.random.Random
+import kotlinx.serialization.Serializable
 
+@Serializable
 data class DiceRoll(val a: Int, val b: Int) {
     val total: Int get() = a + b
     val isDouble: Boolean get() = a == b

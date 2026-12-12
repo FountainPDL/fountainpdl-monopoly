@@ -60,6 +60,11 @@ data class GameState(
     val hotelsLeft: Int = 12,
     val freeParkingPot: Int = 0,
     val turnNumber: Int = 1,
+    val lastRoll: DiceRoll? = null,
+    val rollCounter: Int = 0,
+    val rollAgain: Boolean = false,
+    val winnerId: Int? = null,
+    val log: List<String> = emptyList(),
 ) {
     companion object {
         const val MIN_PLAYERS = 2
