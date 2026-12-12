@@ -1,0 +1,36 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      FPM_KEYSTORE_BASE64: ${{ secrets.FPM_KEYSTORE_BASE64 }}
+      FPM_STORE_PASSWORD: ${{ secrets.FPM_STORE_PASSWORD }}
+      FPM_KEY_ALIAS: ${{ secrets.FPM_KEY_ALIAS }}
+      FPM_KEY_PASSWORD: ${{ secrets.FPM_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require signing secrets
+        run: |
+          for v in FPM_KEYSTORE_BASE64 FPM_STORE_PASSWORD FPM_KEY_ALIAS FPM_KEY_PASSWORD; do
+            [ -n "${!v}" ] || { echo "::error::Missing secret $v"; exit 1; }
+          done
+      - name: Decode keystore
+        run: |
+          echo "$FPM_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/fpm.jks"
+          echo "FPM_KEYSTORE_FILE=$RUNNER_TEMP/fpm.jks" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+      - name: Test and build
+        run: gradle :engine:test :app:assembleRelease --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fountainpdl-monopoly-apk
+          path: app/build/outputs/apk/release/*.apk
