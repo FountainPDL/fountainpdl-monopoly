@@ -3,14 +3,12 @@ package com.fountainpdl.monopoly
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.fountainpdl.monopoly.ui.AppRoot
+import com.fountainpdl.monopoly.ui.FountainTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            MaterialTheme { Text("FountainPDL's Monopoly") }
-        }
+        setContent { FountainTheme { AppRoot() } }
     }
 }
