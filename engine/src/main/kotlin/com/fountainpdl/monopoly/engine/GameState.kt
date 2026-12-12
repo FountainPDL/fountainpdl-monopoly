@@ -1,0 +1,104 @@
+package com.fountainpdl.monopoly.engine
+
+import kotlin.random.Random
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class PlayerKind { HUMAN, AI_EASY, AI_NORMAL, AI_HARD, REMOTE }
+
+@Serializable
+data class Seat(val name: String, val kind: PlayerKind)
+
+@Serializable
+data class GameConfig(
+    val currency: Currency = Currency.NAIRA,
+    val startingCash: Int = 1500,
+    val goSalary: Int = 200,
+    val jailFine: Int = 50,
+    val freeParkingJackpot: Boolean = false,
+    val doubleGoOnLanding: Boolean = false,
+    val auctionsEnabled: Boolean = true,
+    val seed: Long = 0L,
+)
+
+@Serializable
+data class Player(
+    val id: Int,
+    val name: String,
+    val kind: PlayerKind,
+    val tokenId: Int,
+    val cash: Int,
+    val position: Int = 0,
+    val inJail: Boolean = false,
+    val jailTurns: Int = 0,
+    val jailCards: Int = 0,
+    val bankrupt: Boolean = false,
+)
+
+/** houses: 0..4 houses, 5 = hotel. */
+@Serializable
+data class PropertyState(
+    val ownerId: Int? = null,
+    val mortgaged: Boolean = false,
+    val houses: Int = 0,
+)
+
+@Serializable
+enum class Phase { AWAIT_ROLL, AWAIT_BUY_DECISION, AUCTION, AWAIT_END_TURN, GAME_OVER }
+
+@Serializable
+data class GameState(
+    val config: GameConfig,
+    val players: List<Player>,
+    val properties: Map<Int, PropertyState>,
+    val chanceDeck: List<Int>,
+    val communityDeck: List<Int>,
+    val currentPlayerId: Int = 0,
+    val phase: Phase = Phase.AWAIT_ROLL,
+    val doublesCount: Int = 0,
+    val housesLeft: Int = 32,
+    val hotelsLeft: Int = 12,
+    val freeParkingPot: Int = 0,
+    val turnNumber: Int = 1,
+) {
+    companion object {
+        const val MIN_PLAYERS = 2
+        const val MAX_PLAYERS = 8
+
+        fun create(seats: List<Seat>, config: GameConfig = GameConfig()): GameState {
+            require(seats.size in MIN_PLAYERS..MAX_PLAYERS) {
+                "Players must be $MIN_PLAYERS to $MAX_PLAYERS, got ${seats.size}"
+            }
+            val rng = Random(config.seed)
+            val players = seats.mapIndexed { i, s ->
+                Player(id = i, name = s.name, kind = s.kind, tokenId = i, cash = config.startingCash)
+            }
+            val props = Board.spaces
+                .filter { it.purchasePrice() != null }
+                .associate { it.index to PropertyState() }
+            return GameState(
+                config = config,
+                players = players,
+                properties = props,
+                chanceDeck = Cards.chance.map { it.id }.shuffled(rng),
+                communityDeck = Cards.community.map { it.id }.shuffled(rng),
+            )
+        }
+    }
+}
+
+/** Seat builders for the setup screen. */
+object Setup {
+    const val MAX_AI = 7
+    private val aiNames = listOf("Ada", "Tunde", "Chidi", "Amina", "Emeka", "Zainab", "Femi")
+
+    /** You versus aiCount computers (1..7), so 2..8 players in total. */
+    fun vsAi(humanName: String, aiCount: Int, aiKind: PlayerKind): List<Seat> {
+        require(aiCount in 1..MAX_AI) { "AI count must be 1..$MAX_AI, got $aiCount" }
+        require(aiKind in setOf(PlayerKind.AI_EASY, PlayerKind.AI_NORMAL, PlayerKind.AI_HARD)) {
+            "aiKind must be an AI kind"
+        }
+        return listOf(Seat(humanName, PlayerKind.HUMAN)) +
+            aiNames.take(aiCount).map { Seat(it, aiKind) }
+    }
+}
