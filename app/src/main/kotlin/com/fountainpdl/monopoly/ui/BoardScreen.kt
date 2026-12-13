@@ -136,7 +136,7 @@ fun BoardScreen(state: GameState, onAction: (Action) -> Unit, onExit: () -> Unit
             TurnPanel(state, onAction)
             state.players.forEach { PlayerRow(it, state.config.currency, it.id == state.currentPlayerId) }
             Spacer(Modifier.height(8.dp))
-            Text("Recent", color = FP.Water, fontWeight = FontWeight.Medium)
+            Text("Recent", color = FP.Violet, fontWeight = FontWeight.Medium)
             state.log.takeLast(6).reversed().forEach {
                 Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -159,13 +159,13 @@ private fun TurnPanel(state: GameState, onAction: (Action) -> Unit) {
         state.lastRoll?.let { Text("Last roll: ${it.a} + ${it.b} = ${it.total}") }
         Spacer(Modifier.height(8.dp))
         if (Ai.isAi(p.kind)) {
-            Text("Thinking...", color = FP.Water)
+            Text("Thinking...", color = FP.Violet)
             return@Column
         }
         when (state.phase) {
             Phase.AWAIT_ROLL -> {
                 if (p.inJail) {
-                    Text("In jail (turn ${p.jailTurns + 1} of 3)", color = FP.Water)
+                    Text("In jail (turn ${p.jailTurns + 1} of 3)", color = FP.Violet)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (p.cash >= state.config.jailFine) {
                             OutlinedButton(onClick = { onAction(Action.PayJailFine) }) {
@@ -267,14 +267,14 @@ private fun DrawScope.drawSpace(
     val label: String
     val sub: String?
     when (sp) {
-        is Street -> { label = sp.name; sub = currency.format(sp.price) }
-        is Railroad -> { label = sp.name; sub = currency.format(sp.price) }
-        is Utility -> { label = sp.name; sub = currency.format(sp.price) }
+        is Street -> { label = sp.name; sub = currency.formatCompact(sp.price) }
+        is Railroad -> { label = sp.name; sub = currency.formatCompact(sp.price) }
+        is Utility -> { label = sp.name; sub = currency.formatCompact(sp.price) }
         is CardSpace -> {
             label = if (sp.deck == DeckType.CHANCE) "Chance ?" else "Community"
             sub = null
         }
-        is Tax -> { label = sp.name; sub = currency.format(sp.amount) }
+        is Tax -> { label = sp.name; sub = currency.formatCompact(sp.amount) }
         is Corner -> {
             label = when (sp.kind) {
                 CornerKind.GO -> "GO"
@@ -312,20 +312,20 @@ private fun DrawScope.drawSpace(
 private fun DrawScope.drawCenter(side: Float, cell: Float, tm: TextMeasurer) {
     val mid = Offset(side / 2f, side / 2f)
 
-    val title = tm.measure("FountainPDL's", TextStyle(fontSize = 15.sp, color = FP.Gold, fontWeight = FontWeight.Medium))
+    val title = tm.measure("ROAD TO", TextStyle(fontSize = 15.sp, color = FP.Gold, fontWeight = FontWeight.Medium))
     drawText(title, topLeft = Offset(mid.x - title.size.width / 2f, mid.y - cell * 3.4f))
-    val sub = tm.measure("MONOPOLY", TextStyle(fontSize = 26.sp, color = Color.White, fontWeight = FontWeight.Black))
+    val sub = tm.measure("SUPREMACY", TextStyle(fontSize = 24.sp, color = Color.White, fontWeight = FontWeight.Black))
     drawText(sub, topLeft = Offset(mid.x - sub.size.width / 2f, mid.y - cell * 3.4f + title.size.height))
 
     drawOval(FP.Gold, Offset(mid.x - cell * 1.7f, mid.y + cell * 0.5f), Size(cell * 3.4f, cell * 1.1f))
-    drawOval(FP.Water.copy(alpha = 0.85f), Offset(mid.x - cell * 1.4f, mid.y + cell * 0.62f), Size(cell * 2.8f, cell * 0.7f))
+    drawOval(FP.Violet.copy(alpha = 0.85f), Offset(mid.x - cell * 1.4f, mid.y + cell * 0.62f), Size(cell * 2.8f, cell * 0.7f))
     drawRect(FP.Gold, Offset(mid.x - cell * 0.12f, mid.y - cell * 0.7f), Size(cell * 0.24f, cell * 1.4f))
     for (dx in listOf(-1.3f, -0.65f, 0f, 0.65f, 1.3f)) {
         val p = Path().apply {
             moveTo(mid.x, mid.y - cell * 0.7f)
             quadraticBezierTo(mid.x + dx * cell * 0.5f, mid.y - cell * 1.9f, mid.x + dx * cell, mid.y + cell * 0.7f)
         }
-        drawPath(p, FP.Water, style = Stroke(width = 4f, cap = StrokeCap.Round))
+        drawPath(p, FP.Violet, style = Stroke(width = 4f, cap = StrokeCap.Round))
     }
 }
 

@@ -10,23 +10,26 @@ import androidx.compose.ui.graphics.Color
 import com.fountainpdl.monopoly.engine.PlayerKind
 
 object FP {
-    val Deep = Color(0xFF0B3C5D)
-    val Deeper = Color(0xFF072A42)
-    val Card = Color(0xFF123F5E)
-    val Gold = Color(0xFFF2C14E)
-    val Water = Color(0xFF8FD3F4)
+    val Deep = Color(0xFF17102B)
+    val Deeper = Color(0xFF090811)
+    val Card = Color(0xFF22163F)
+    val Gold = Color(0xFFD9AD45)
+    val Purple = Color(0xFF7135D6)
+    val Violet = Color(0xFFB79BFF)
+    val Red = Color(0xFFE34453)
 }
 
 private val fountainScheme = darkColorScheme(
     primary = FP.Gold,
     onPrimary = Color(0xFF1B1400),
-    secondary = FP.Water,
+    secondary = FP.Violet,
+    tertiary = FP.Red,
     background = FP.Deeper,
     onBackground = Color.White,
     surface = FP.Deep,
     onSurface = Color.White,
     surfaceVariant = FP.Card,
-    onSurfaceVariant = Color(0xFFD6E6F2),
+    onSurfaceVariant = Color(0xFFD9D0F0),
 )
 
 @Composable

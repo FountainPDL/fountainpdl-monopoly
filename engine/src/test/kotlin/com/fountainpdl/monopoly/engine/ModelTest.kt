@@ -51,7 +51,7 @@ class ModelTest {
         for (c in Cards.chance + Cards.community) {
             assertTrue(c.describe(Currency.NAIRA).isNotBlank())
         }
-        assertTrue(Cards.byId.getValue(8).describe(Currency.NAIRA).contains("${naira}50"))
+        assertTrue(Cards.byId.getValue(8).describe(Currency.NAIRA).contains("${naira}50,000"))
     }
 
     @Test fun createGameForTwoToEightPlayers() {
@@ -59,7 +59,7 @@ class ModelTest {
             val seats = List(n) { Seat("P$it", PlayerKind.HUMAN) }
             val st = GameState.create(seats)
             assertEquals(n, st.players.size)
-            assertTrue(st.players.all { it.cash == 1500 })
+            assertTrue(st.players.all { it.cash == 1_500_000 })
             assertEquals(28, st.properties.size)
         }
         assertFailsWith<IllegalArgumentException> { GameState.create(listOf(Seat("A", PlayerKind.HUMAN))) }
@@ -98,5 +98,36 @@ class ModelTest {
         )
         val ser = ListSerializer(Action.serializer())
         assertEquals(actions, Json.decodeFromString(ser, Json.encodeToString(ser, actions)))
+    }
+    @Test fun naira1000xEconomy() {
+        val c = GameConfig()
+        assertEquals(1_500_000, c.startingCash)
+        assertEquals(200_000, c.goSalary)
+        assertEquals(50_000, c.jailFine)
+        assertEquals("${naira}1,500,000", c.currency.format(c.startingCash))
+        assertEquals(listOf(25_000, 50_000, 100_000, 200_000), Board.RAILROAD_RENT)
+        val prices = Board.spaces.mapNotNull { it.purchasePrice() }
+        assertEquals(28, prices.size)
+        assertTrue(prices.all { it % Economy.UNIT == 0 })
+        val last = Board.spaces[39] as Street
+        assertEquals("Eko Atlantic", last.name)
+        assertEquals(400_000, last.price)
+        assertEquals(2_000_000, last.rents[5])
+    }
+
+    @Test fun compactMoney() {
+        assertEquals("${naira}60K", Currency.NAIRA.formatCompact(60_000))
+        assertEquals("${naira}1.5M", Currency.NAIRA.formatCompact(1_500_000))
+        assertEquals("${naira}350K", Currency.NAIRA.formatCompact(350_000))
+        assertEquals("-${naira}50K", Currency.NAIRA.formatCompact(-50_000))
+        assertEquals("${naira}900", Currency.NAIRA.formatCompact(900))
+    }
+
+    @Test fun boardComesFromEditableData() {
+        val names = Board.spaces.map { it.name }
+        assertTrue("Lekki" in names && "Banana Island" in names && "Ikorodu" in names)
+        assertFailsWith<IllegalArgumentException> {
+            BoardLoader.load("""{"name":"x","spaces":[]}""")
+        }
     }
 }

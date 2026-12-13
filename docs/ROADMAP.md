@@ -1,0 +1,23 @@
+# Road to Supremacy roadmap
+
+Palette: Royal purple #7135D6, Imperial gold #D9AD45, Obsidian #090811, Supremacy red #E34453.
+Economy: classic values x 1,000 in naira. Starting cash N1,500,000, GO N200,000, jail fine N50,000.
+App ID stays com.fountainpdl.monopoly so installs upgrade in place.
+
+- [x] 1. Project transformation: name, palette, icon, crest, naira economy, editable board data
+- [ ] 2. Complete engine
+  - [x] roll, move, doubles, jail, GO, buy, rent, tax, cards, bankruptcy to a player or bank
+  - [ ] auctions
+  - [ ] building (even build, house/hotel supply)
+  - [ ] mortgages
+  - [ ] trading
+  - [ ] debt: sell and mortgage before bankruptcy
+  - [ ] house rules (Free Parking jackpot, double GO, no auctions)
+  - [ ] Event list for animations
+- [ ] 3. Visual assets (tokens, dice, buildings, currency, deeds, card art, UI icons)
+- [ ] 4. Complete interface (property details, auction, trade, build, mortgage, dashboard, settings)
+- [ ] 5. Animation and audio
+- [ ] 6. AI personalities and difficulty
+- [ ] 7. Tutorial (8 chapters)
+- [ ] 8. Multiplayer: pass-and-play handoff, hotspot Wi-Fi, Bluetooth
+- [ ] 9. Polish and release

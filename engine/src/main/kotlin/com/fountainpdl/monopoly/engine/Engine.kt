@@ -276,7 +276,7 @@ private class Work(private val base: GameState) {
             is Utility -> {
                 val n = Board.spaces.filterIsInstance<Utility>().count { props.getValue(it.index).ownerId == owner }
                 val mult = if (utilTen) 10 else Board.UTILITY_MULTIPLIER[n - 1]
-                mult * total
+                mult * total * Economy.UNIT
             }
             else -> 0
         }

@@ -12,9 +12,9 @@ data class Seat(val name: String, val kind: PlayerKind)
 @Serializable
 data class GameConfig(
     val currency: Currency = Currency.NAIRA,
-    val startingCash: Int = 1500,
-    val goSalary: Int = 200,
-    val jailFine: Int = 50,
+    val startingCash: Int = 1_500_000,
+    val goSalary: Int = 200_000,
+    val jailFine: Int = 50_000,
     val freeParkingJackpot: Boolean = false,
     val doubleGoOnLanding: Boolean = false,
     val auctionsEnabled: Boolean = true,

@@ -43,7 +43,7 @@ class EngineTest {
             val price = Board.spaces[pos].purchasePrice()!!
             val b = Engine.apply(s, Action.BuyProperty)
             assertEquals(0, b.properties.getValue(pos).ownerId)
-            assertEquals(1500 - price, b.players[0].cash)
+            assertEquals(1_500_000 - price, b.players[0].cash)
             if (b.phase == Phase.AWAIT_END_TURN) {
                 val n = Engine.apply(b, Action.EndTurn)
                 assertEquals(1, n.currentPlayerId)
@@ -72,13 +72,13 @@ class EngineTest {
             val sp = Board.spaces[r.total % Board.SIZE]
             val rent = when (sp) {
                 is Street -> sp.rents[0] * 2
-                is Railroad -> 200
-                is Utility -> 10 * r.total
+                is Railroad -> 200_000
+                is Utility -> 10 * r.total * Economy.UNIT
                 else -> continue
             }
             if (sp is Street) streets++
-            assertEquals(1500 - rent, s.players[0].cash)
-            assertEquals(1500 + rent, s.players[1].cash)
+            assertEquals(1_500_000 - rent, s.players[0].cash)
+            assertEquals(1_500_000 + rent, s.players[1].cash)
         }
         assertTrue(streets > 10)
     }
@@ -108,7 +108,7 @@ class EngineTest {
     @Test fun payingJailFineFreesPlayer() {
         val s = Engine.apply(jailed(twoPlayers()), Action.PayJailFine)
         assertFalse(s.players[0].inJail)
-        assertEquals(1450, s.players[0].cash)
+        assertEquals(1_450_000, s.players[0].cash)
         assertEquals(Phase.AWAIT_ROLL, s.phase)
     }
 

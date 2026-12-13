@@ -105,7 +105,7 @@ fun SetupScreen(onBack: () -> Unit, onStart: (GameState) -> Unit) {
 
 @Composable
 private fun Label(text: String) {
-    Text(text, color = FP.Water, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 8.dp))
+    Text(text, color = FP.Violet, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 8.dp))
 }
 
 @Composable
