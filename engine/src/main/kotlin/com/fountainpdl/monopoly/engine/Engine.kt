@@ -41,6 +41,10 @@ private class Work(private val base: GameState) {
     private var rollCounter = base.rollCounter
     private var winner = base.winnerId
     private val log = base.log.toMutableList()
+    private var moveWho = base.moveWho
+    private var moveFrom = base.moveFrom
+    private var moveSteps = base.moveSteps
+    private val cardIds = base.cardIds.toMutableList()
 
     fun build(): GameState = base.copy(
         players = players.toList(),
@@ -57,6 +61,10 @@ private class Work(private val base: GameState) {
         rollAgain = rollAgain,
         winnerId = winner,
         log = log.toList(),
+        moveWho = moveWho,
+        moveFrom = moveFrom,
+        moveSteps = moveSteps,
+        cardIds = cardIds.toList(),
     )
 
     // ---- helpers ----
@@ -78,6 +86,10 @@ private class Work(private val base: GameState) {
         val r = DiceRoll(rng.nextInt(1, 7), rng.nextInt(1, 7))
         lastRoll = r
         rollAgain = false
+        moveWho = current
+        moveFrom = p.position
+        moveSteps = 0
+        cardIds.clear()
         say("${p.name} rolled ${r.a} + ${r.b}")
 
         if (p.inJail) {
@@ -194,6 +206,7 @@ private class Work(private val base: GameState) {
 
     private fun moveBy(steps: Int) {
         val pos = me().position
+        moveSteps = steps
         if (pos + steps >= Board.SIZE) passGo()
         setP(current) { it.copy(position = (pos + steps) % Board.SIZE) }
         land(steps)
@@ -322,6 +335,7 @@ private class Work(private val base: GameState) {
         val q = if (deck == DeckType.CHANCE) chance else community
         val id = q.removeFirst()
         val card = Cards.byId.getValue(id)
+        cardIds.add(id)
         if (card.effect != CardEffect.GetOutOfJailFree) q.addLast(id)
         say("${me().name} drew: ${card.describe(config.currency)}")
         applyEffect(card.effect, total)

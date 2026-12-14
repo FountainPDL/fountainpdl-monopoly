@@ -14,9 +14,15 @@ App ID stays com.fountainpdl.monopoly so installs upgrade in place.
   - [ ] debt: sell and mortgage before bankruptcy
   - [ ] house rules (Free Parking jackpot, double GO, no auctions)
   - [ ] Event list for animations
-- [ ] 3. Visual assets (tokens, dice, buildings, currency, deeds, card art, UI icons)
+- [ ] 3. Visual assets
+  - [x] 8 drawn tokens (crown, tower, car, top hat, gem, house, coin, star)
+  - [x] 3D dice (rotation matrices, bounce, settle)
+  - [x] board tile icons and Chance / Community Chest card piles
+  - [ ] buildings (houses and hotels), currency art, deed cards, card art, UI icon set
 - [ ] 4. Complete interface (property details, auction, trade, build, mortgage, dashboard, settings)
 - [ ] 5. Animation and audio
+  - [x] dice roll, tile-by-tile token hops, card flip reveal
+  - [ ] money counters, building pops, confetti, sound
 - [ ] 6. AI personalities and difficulty
 - [ ] 7. Tutorial (8 chapters)
 - [ ] 8. Multiplayer: pass-and-play handoff, hotspot Wi-Fi, Bluetooth

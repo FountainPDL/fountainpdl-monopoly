@@ -164,4 +164,22 @@ class EngineTest {
     @Test fun simulationIsDeterministic() {
         assertEquals(simulate(7, 1500), simulate(7, 1500))
     }
+
+    @Test fun moveAndCardInfoIsRecordedForAnimations() {
+        var cardRolls = 0
+        for (seed in 0L..400L) {
+            val s = Engine.apply(twoPlayers(seed), Action.RollDice)
+            val r = s.lastRoll!!
+            assertEquals(0, s.moveWho)
+            assertEquals(0, s.moveFrom)
+            assertEquals(r.total, s.moveSteps)
+            val sp = Board.spaces[r.total % Board.SIZE]
+            if (sp is CardSpace) {
+                assertTrue(s.cardIds.isNotEmpty())
+                cardRolls++
+            }
+            if (sp is Street) assertTrue(s.cardIds.isEmpty())
+        }
+        assertTrue(cardRolls > 5)
+    }
 }

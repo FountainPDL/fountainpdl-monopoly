@@ -130,4 +130,13 @@ class ModelTest {
             BoardLoader.load("""{"name":"x","spaces":[]}""")
         }
     }
+
+    @Test fun playersGetTheirChosenTokenAndOthersGetFreeOnes() {
+        val st = GameState.create(Setup.vsAi("Me", 3, PlayerKind.AI_NORMAL, humanToken = 5))
+        assertEquals(5, st.players[0].tokenId)
+        assertEquals(4, st.players.map { it.tokenId }.distinct().size)
+        assertFailsWith<IllegalArgumentException> {
+            GameState.create(listOf(Seat("A", PlayerKind.HUMAN, 2), Seat("B", PlayerKind.HUMAN, 2)))
+        }
+    }
 }
