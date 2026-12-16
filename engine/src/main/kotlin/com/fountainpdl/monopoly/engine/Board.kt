@@ -6,6 +6,9 @@ import kotlinx.serialization.json.Json
 /** Naira economy: the classic board values multiplied by 1,000. */
 object Economy {
     const val UNIT = 1000
+
+    /** Smallest allowed raise in an auction (N10,000). */
+    const val AUCTION_STEP = 10_000
 }
 
 enum class ColorGroup(val size: Int, val houseCost: Int) {

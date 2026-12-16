@@ -44,7 +44,21 @@ data class PropertyState(
 )
 
 @Serializable
-enum class Phase { AWAIT_ROLL, AWAIT_BUY_DECISION, AUCTION, AWAIT_END_TURN, GAME_OVER }
+enum class Phase { AWAIT_ROLL, AWAIT_BUY_DECISION, AUCTION, AWAIT_END_TURN, DEBT, TRADE, GAME_OVER }
+
+/** An auction in progress. `active` is in turn order; `toAct` is whose move it is. */
+@Serializable
+data class AuctionState(
+    val spaceIndex: Int,
+    val currentBid: Int,
+    val highBidderId: Int?,
+    val active: List<Int>,
+    val toAct: Int,
+)
+
+/** Money a player owes and must raise by selling buildings or mortgaging before they can pay. */
+@Serializable
+data class Debt(val debtorId: Int, val creditorId: Int?, val amount: Int)
 
 @Serializable
 data class GameState(
@@ -71,7 +85,20 @@ data class GameState(
     val moveSteps: Int = 0,
     /** Cards drawn during the most recent roll, in order. */
     val cardIds: List<Int> = emptyList(),
+    val auction: AuctionState? = null,
+    val debts: List<Debt> = emptyList(),
+    val trade: TradeOffer? = null,
+    val phaseBeforeTrade: Phase = Phase.AWAIT_ROLL,
 ) {
+    /** The player who must act right now (differs from the current player in auctions, debts and trades). */
+    val actingId: Int
+        get() = when (phase) {
+            Phase.AUCTION -> auction?.toAct ?: currentPlayerId
+            Phase.DEBT -> debts.firstOrNull()?.debtorId ?: currentPlayerId
+            Phase.TRADE -> trade?.toId ?: currentPlayerId
+            else -> currentPlayerId
+        }
+
     companion object {
         const val MIN_PLAYERS = 2
         const val MAX_PLAYERS = 8

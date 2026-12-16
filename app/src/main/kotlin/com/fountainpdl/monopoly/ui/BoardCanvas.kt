@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -28,6 +29,7 @@ import com.fountainpdl.monopoly.engine.CornerKind
 import com.fountainpdl.monopoly.engine.Currency
 import com.fountainpdl.monopoly.engine.DeckType
 import com.fountainpdl.monopoly.engine.GameState
+import com.fountainpdl.monopoly.engine.PropertyState
 import com.fountainpdl.monopoly.engine.Railroad
 import com.fountainpdl.monopoly.engine.Space
 import com.fountainpdl.monopoly.engine.Street
@@ -92,9 +94,10 @@ fun BoardCanvas(state: GameState, anim: BoardAnim, modifier: Modifier = Modifier
         drawPile(tm, side - cell * 1.5f - cell * 2.6f, side - cell * 3.4f, cell * 2.6f, cell * 1.7f, false, cell, 8f)
 
         for (sp in Board.spaces) {
-            val ownerId = state.properties[sp.index]?.ownerId
-            val ownerColor = ownerId?.let { TokenColors[state.players[it].tokenId % TokenColors.size] }
-            drawSpace(sp, cell, tm, currency, ownerColor)
+            val ps = state.properties[sp.index]
+            val ownerColor = ps?.ownerId?.let { TokenColors[state.players[it].tokenId % TokenColors.size] }
+            val flash = if (sp.index in anim.flashTiles) anim.flashT else -1f
+            drawSpace(sp, cell, tm, currency, ownerColor, ps, flash)
         }
         drawBoardTokens(state, anim, cell)
     }
@@ -164,7 +167,15 @@ private fun shortName(n: String): String = n
 
 // ---------------------------------------------------------------- tiles
 
-private fun DrawScope.drawSpace(sp: Space, cell: Float, tm: TextMeasurer, currency: Currency, ownerColor: Color?) {
+private fun DrawScope.drawSpace(
+    sp: Space,
+    cell: Float,
+    tm: TextMeasurer,
+    currency: Currency,
+    ownerColor: Color?,
+    ps: PropertyState?,
+    flash: Float,
+) {
     val (cx, cy) = cellFor(sp.index)
     val x = cx * cell
     val y = cy * cell
@@ -208,6 +219,7 @@ private fun DrawScope.drawSpace(sp: Space, cell: Float, tm: TextMeasurer, curren
                 else -> { band = listOf(x, y, t, cell); rx = x + t; rw = cell - t }
             }
             drawRect(GroupColors.getValue(sp.group), Offset(band[0], band[1]), Size(band[2], band[3]))
+            drawBuildings(ps?.houses ?: 0, band[0], band[1], band[2], band[3])
             label(tm, shortName(sp.name), nameStyle, rx + pad, ry + rh * 0.08f, rw - 2 * pad, 3)
             label(tm, currency.formatCompact(sp.price), priceStyle, rx + pad, ry + rh * 0.70f, rw - 2 * pad, 1)
         }
@@ -243,9 +255,83 @@ private fun DrawScope.drawSpace(sp: Space, cell: Float, tm: TextMeasurer, curren
     }
 
     if (ownerColor != null) {
-        val c = Offset(x + cell - cell * 0.13f, y + cell - cell * 0.13f)
-        drawCircle(Color.White, cell * 0.10f, c)
-        drawCircle(ownerColor, cell * 0.075f, c)
+        drawRect(
+            ownerColor,
+            Offset(x + cell * 0.03f, y + cell * 0.03f),
+            Size(cell * 0.94f, cell * 0.94f),
+            style = Stroke(cell * 0.055f),
+        )
+    }
+    if (ps != null && ps.mortgaged) {
+        drawRect(Color(0xFF0B0720).copy(alpha = 0.68f), Offset(x, y), Size(cell, cell))
+        clipRect(x, y, x + cell, y + cell) {
+            var k = -cell
+            while (k < cell) {
+                drawLine(
+                    FP.Red.copy(alpha = 0.55f),
+                    Offset(x + k, y + cell),
+                    Offset(x + k + cell, y),
+                    strokeWidth = cell * 0.05f,
+                )
+                k += cell * 0.25f
+            }
+        }
+        centerText(
+            tm,
+            "M",
+            TextStyle(fontSize = (cell * 0.45f).toSp(), fontWeight = FontWeight.Black, color = Color.White),
+            Offset(x + cell / 2f, y + cell / 2f),
+        )
+    }
+    if (flash >= 0f) {
+        val grow = cell * 0.28f * flash
+        drawRect(
+            FP.GoldLight.copy(alpha = 1f - flash),
+            Offset(x - grow, y - grow),
+            Size(cell + 2 * grow, cell + 2 * grow),
+            style = Stroke(cell * 0.08f),
+        )
+    }
+}
+
+// ---------------------------------------------------------------- houses and hotels
+
+internal fun DrawScope.drawHouse(c: Offset, s: Float) {
+    val roof = Path().apply {
+        moveTo(c.x - s * 0.58f, c.y - s * 0.02f)
+        lineTo(c.x, c.y - s * 0.52f)
+        lineTo(c.x + s * 0.58f, c.y - s * 0.02f)
+        close()
+    }
+    drawRect(Color(0xFF3DDC84), Offset(c.x - s * 0.42f, c.y - s * 0.02f), Size(s * 0.84f, s * 0.52f))
+    drawRect(Color(0xFF14102B), Offset(c.x - s * 0.08f, c.y + s * 0.22f), Size(s * 0.16f, s * 0.28f))
+    drawPath(roof, Color(0xFF1B7F4B))
+    drawPath(roof, Color.White.copy(alpha = 0.8f), style = Stroke(s * 0.05f))
+}
+
+internal fun DrawScope.drawHotel(c: Offset, s: Float) {
+    drawRoundRect(FP.Red, Offset(c.x - s * 0.62f, c.y - s * 0.42f), Size(s * 1.24f, s * 0.84f), CornerRadius(s * 0.12f))
+    drawRoundRect(Color.White.copy(alpha = 0.85f), Offset(c.x - s * 0.62f, c.y - s * 0.42f), Size(s * 1.24f, s * 0.84f), CornerRadius(s * 0.12f), style = Stroke(s * 0.06f))
+    for (i in 0..2) {
+        drawRect(FP.GoldLight, Offset(c.x - s * 0.44f + i * s * 0.32f, c.y - s * 0.24f), Size(s * 0.18f, s * 0.2f))
+        drawRect(FP.GoldLight, Offset(c.x - s * 0.44f + i * s * 0.32f, c.y + s * 0.06f), Size(s * 0.18f, s * 0.2f))
+    }
+}
+
+private fun DrawScope.drawBuildings(n: Int, bx: Float, by: Float, bw: Float, bh: Float) {
+    if (n <= 0) return
+    val horizontal = bw >= bh
+    val thick = if (horizontal) bh else bw
+    val long = if (horizontal) bw else bh
+    if (n >= 5) {
+        drawHotel(Offset(bx + bw / 2f, by + bh / 2f), thick * 0.95f)
+        return
+    }
+    val s = thick * 0.82f
+    for (i in 0 until n) {
+        val t = (i + 0.5f) / 4f
+        val c = if (horizontal) Offset(bx + long * t, by + bh / 2f) else Offset(bx + bw / 2f, by + long * t)
+        drawHouse(c, s)
     }
 }
 

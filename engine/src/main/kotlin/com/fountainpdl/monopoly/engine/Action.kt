@@ -31,6 +31,7 @@ sealed interface Action {
     @Serializable data class ProposeTrade(val offer: TradeOffer) : Action
     @Serializable data object AcceptTrade : Action
     @Serializable data object RejectTrade : Action
+    @Serializable data object PayDebt : Action
     @Serializable data object EndTurn : Action
     @Serializable data class DeclareBankruptcy(val playerId: Int) : Action
 }

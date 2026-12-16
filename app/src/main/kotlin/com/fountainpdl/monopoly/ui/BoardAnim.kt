@@ -39,7 +39,18 @@ class BoardAnim(initial: List<Int>) {
     var cardWho by mutableStateOf("")
     var cardAuto by mutableStateOf(false)
     var cardDismissed by mutableStateOf(false)
+    var flashTiles by mutableStateOf<List<Int>>(emptyList())
+    var flashT by mutableFloatStateOf(0f)
     private var processedRoll = 0
+
+    /** A golden ring that expands from tiles whose ownership, buildings or mortgage just changed. */
+    suspend fun flash(tiles: List<Int>) {
+        flashTiles = tiles
+        flashT = 0f
+        animate(0f, 1f, animationSpec = tween(700, easing = LinearEasing)) { v, _ -> flashT = v }
+        flashTiles = emptyList()
+        flashT = 0f
+    }
 
     private suspend fun hop(id: Int, from: Int, to: Int, ms: Int, arc: Boolean) {
         movingId = id

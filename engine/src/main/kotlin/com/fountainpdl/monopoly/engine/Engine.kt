@@ -4,9 +4,9 @@ import kotlin.random.Random
 
 /**
  * Turn engine. Pure: (state, action) -> new state. An illegal action returns the
- * same state instance. Implemented so far: rolling, moving, doubles, jail, GO salary,
- * buying, rent, taxes, cards, bankruptcy, winner.
- * Not yet: auctions (declining just skips), building, mortgages, trades.
+ * same state instance, so `isLegal` can test any action without side effects.
+ * Covers: rolling, moving, doubles, jail, GO, buying, auctions, rent, taxes, cards,
+ * houses and hotels, mortgages, trades, debts and bankruptcy.
  */
 object Engine {
     fun apply(state: GameState, action: Action): GameState {
@@ -19,10 +19,23 @@ object Engine {
             Action.EndTurn -> w.endTurn()
             Action.PayJailFine -> w.payJailFine()
             Action.UseJailCard -> w.useJailCard()
-            else -> false
+            Action.PayDebt -> w.payDebt()
+            Action.AcceptTrade -> w.acceptTrade()
+            Action.RejectTrade -> w.rejectTrade()
+            is Action.Bid -> w.bid(action.playerId, action.amount)
+            is Action.PassAuction -> w.passAuction(action.playerId)
+            is Action.Build -> w.buildHouse(action.spaceIndex)
+            is Action.SellBuilding -> w.sellBuilding(action.spaceIndex)
+            is Action.Mortgage -> w.mortgage(action.spaceIndex)
+            is Action.Unmortgage -> w.unmortgage(action.spaceIndex)
+            is Action.ProposeTrade -> w.proposeTrade(action.offer)
+            is Action.DeclareBankruptcy -> w.bankruptcyAction(action.playerId)
         }
         return if (ok) w.build() else state
     }
+
+    /** True when the action would change the game. Does not modify anything. */
+    fun isLegal(state: GameState, action: Action): Boolean = apply(state, action) !== state
 }
 
 private class Work(private val base: GameState) {
@@ -45,6 +58,12 @@ private class Work(private val base: GameState) {
     private var moveFrom = base.moveFrom
     private var moveSteps = base.moveSteps
     private val cardIds = base.cardIds.toMutableList()
+    private var housesLeft = base.housesLeft
+    private var hotelsLeft = base.hotelsLeft
+    private var auction = base.auction
+    private val debts = base.debts.toMutableList()
+    private var trade = base.trade
+    private var phaseBeforeTrade = base.phaseBeforeTrade
 
     fun build(): GameState = base.copy(
         players = players.toList(),
@@ -54,6 +73,8 @@ private class Work(private val base: GameState) {
         currentPlayerId = current,
         phase = phase,
         doublesCount = doubles,
+        housesLeft = housesLeft,
+        hotelsLeft = hotelsLeft,
         freeParkingPot = pot,
         turnNumber = turn,
         lastRoll = lastRoll,
@@ -65,6 +86,10 @@ private class Work(private val base: GameState) {
         moveFrom = moveFrom,
         moveSteps = moveSteps,
         cardIds = cardIds.toList(),
+        auction = auction,
+        debts = debts.toList(),
+        trade = trade,
+        phaseBeforeTrade = phaseBeforeTrade,
     )
 
     // ---- helpers ----
@@ -77,7 +102,10 @@ private class Work(private val base: GameState) {
     }
     private fun gain(id: Int, a: Int) { setP(id) { it.copy(cash = it.cash + a) } }
 
-    // ---- actions ----
+    /** Whoever must act: the debtor while a debt is open, otherwise the current player. */
+    private fun actor(): Int = if (phase == Phase.DEBT && debts.isNotEmpty()) debts[0].debtorId else current
+
+    // ---- turn actions ----
     fun roll(): Boolean {
         if (phase != Phase.AWAIT_ROLL) return false
         val p = me()
@@ -105,7 +133,7 @@ private class Work(private val base: GameState) {
                     pay(current, null, config.jailFine)
                     if (!me().bankrupt) {
                         leaveJail()
-                        moveBy(r.total)
+                        if (debts.isEmpty()) moveBy(r.total)
                     }
                 } else {
                     setP(current) { it.copy(jailTurns = turns) }
@@ -149,9 +177,14 @@ private class Work(private val base: GameState) {
 
     fun decline(): Boolean {
         if (phase != Phase.AWAIT_BUY_DECISION) return false
-        say("${me().name} skipped ${Board.spaces[me().position].name}")
-        phase = Phase.AWAIT_END_TURN
-        settle()
+        val sp = Board.spaces[me().position]
+        say("${me().name} did not buy ${sp.name}")
+        if (config.auctionsEnabled) {
+            startAuction(sp.index)
+        } else {
+            phase = Phase.AWAIT_END_TURN
+            settle()
+        }
         return true
     }
 
@@ -187,9 +220,315 @@ private class Work(private val base: GameState) {
         return true
     }
 
+    // ---- auctions ----
+    private fun startAuction(idx: Int) {
+        val order = ArrayList<Int>()
+        var i = (current + 1) % players.size
+        repeat(players.size) {
+            if (!players[i].bankrupt) order.add(i)
+            i = (i + 1) % players.size
+        }
+        auction = AuctionState(idx, 0, null, order, order[0])
+        phase = Phase.AUCTION
+        say("Auction for ${Board.spaces[idx].name} begins")
+    }
+
+    fun bid(pid: Int, amount: Int): Boolean {
+        val a = auction ?: return false
+        if (phase != Phase.AUCTION || pid != a.toAct) return false
+        val minNext = if (a.currentBid == 0) Economy.AUCTION_STEP else a.currentBid + Economy.AUCTION_STEP
+        if (amount < minNext || amount > players[pid].cash) return false
+        val idx = a.active.indexOf(pid)
+        val next = a.active[(idx + 1) % a.active.size]
+        auction = a.copy(currentBid = amount, highBidderId = pid, toAct = next)
+        say("${players[pid].name} bids ${money(amount)}")
+        finishAuctionIfDone()
+        return true
+    }
+
+    fun passAuction(pid: Int): Boolean {
+        val a = auction ?: return false
+        if (phase != Phase.AUCTION || pid != a.toAct) return false
+        val idx = a.active.indexOf(pid)
+        val remaining = a.active.filter { it != pid }
+        say("${players[pid].name} passes")
+        auction = if (remaining.isEmpty()) {
+            a.copy(active = remaining)
+        } else {
+            a.copy(active = remaining, toAct = remaining[idx % remaining.size])
+        }
+        finishAuctionIfDone()
+        return true
+    }
+
+    private fun finishAuctionIfDone() {
+        val a = auction ?: return
+        val high = a.highBidderId
+        if (a.active.isEmpty()) {
+            say("Nobody bid. ${Board.spaces[a.spaceIndex].name} stays with the bank")
+            auction = null
+            phase = Phase.AWAIT_END_TURN
+            settle()
+        } else if (high != null && a.active.size == 1 && a.active[0] == high) {
+            setP(high) { it.copy(cash = it.cash - a.currentBid) }
+            props[a.spaceIndex] = PropertyState(ownerId = high)
+            say("${players[high].name} wins ${Board.spaces[a.spaceIndex].name} for ${money(a.currentBid)}")
+            auction = null
+            phase = Phase.AWAIT_END_TURN
+            settle()
+        }
+    }
+
+    // ---- houses, hotels, mortgages ----
+    private fun streetOf(idx: Int): Street? = Board.spaces.getOrNull(idx) as? Street
+
+    private fun canManage(): Boolean = phase == Phase.AWAIT_ROLL || phase == Phase.AWAIT_END_TURN
+    private fun canRaiseCash(): Boolean =
+        canManage() || phase == Phase.AWAIT_BUY_DECISION || phase == Phase.DEBT
+
+    fun buildHouse(idx: Int): Boolean {
+        if (!canManage()) return false
+        val a = current
+        val sp = streetOf(idx) ?: return false
+        val st = props[idx] ?: return false
+        if (st.ownerId != a) return false
+        val group = Board.streetsIn(sp.group)
+        if (group.any { props.getValue(it.index).ownerId != a || props.getValue(it.index).mortgaged }) return false
+        val h = st.houses
+        if (h >= 5) return false
+        if (group.any { props.getValue(it.index).houses < h }) return false
+        val cost = sp.houseCost
+        if (players[a].cash < cost) return false
+        if (h < 4) {
+            if (housesLeft <= 0) return false
+            housesLeft--
+        } else {
+            if (hotelsLeft <= 0) return false
+            hotelsLeft--
+            housesLeft += 4
+        }
+        setP(a) { it.copy(cash = it.cash - cost) }
+        props[idx] = st.copy(houses = h + 1)
+        say("${players[a].name} built ${if (h + 1 == 5) "a hotel" else "a house"} on ${sp.name}")
+        return true
+    }
+
+    fun sellBuilding(idx: Int): Boolean {
+        if (!canRaiseCash()) return false
+        val a = actor()
+        val sp = streetOf(idx) ?: return false
+        val st = props[idx] ?: return false
+        if (st.ownerId != a || st.houses <= 0) return false
+        val group = Board.streetsIn(sp.group)
+        if (group.any { props.getValue(it.index).houses > st.houses }) return false
+        if (st.houses == 5) {
+            if (housesLeft < 4) return false
+            housesLeft -= 4
+            hotelsLeft++
+        } else {
+            housesLeft++
+        }
+        gain(a, sp.houseCost / 2)
+        props[idx] = st.copy(houses = st.houses - 1)
+        say("${players[a].name} sold a building on ${sp.name} for ${money(sp.houseCost / 2)}")
+        return true
+    }
+
+    fun mortgage(idx: Int): Boolean {
+        if (!canRaiseCash()) return false
+        val a = actor()
+        val st = props[idx] ?: return false
+        if (st.ownerId != a || st.mortgaged) return false
+        val sp = Board.spaces[idx]
+        if (sp is Street && Board.streetsIn(sp.group).any { props.getValue(it.index).houses > 0 }) return false
+        val value = Rules.mortgageValue(idx)
+        gain(a, value)
+        props[idx] = st.copy(mortgaged = true)
+        say("${players[a].name} mortgaged ${sp.name} for ${money(value)}")
+        return true
+    }
+
+    fun unmortgage(idx: Int): Boolean {
+        if (!canManage()) return false
+        val a = current
+        val st = props[idx] ?: return false
+        if (st.ownerId != a || !st.mortgaged) return false
+        val cost = Rules.unmortgageCost(idx)
+        if (players[a].cash < cost) return false
+        setP(a) { it.copy(cash = it.cash - cost) }
+        props[idx] = st.copy(mortgaged = false)
+        say("${players[a].name} paid ${money(cost)} to lift the mortgage on ${Board.spaces[idx].name}")
+        return true
+    }
+
+    // ---- trades ----
+    private fun tradable(idx: Int, owner: Int): Boolean {
+        val st = props[idx] ?: return false
+        if (st.ownerId != owner) return false
+        val sp = Board.spaces[idx]
+        if (sp is Street && Board.streetsIn(sp.group).any { (props[it.index]?.houses ?: 0) > 0 }) return false
+        return true
+    }
+
+    private fun tradeValid(o: TradeOffer): Boolean {
+        if (o.fromId == o.toId) return false
+        if (o.fromId !in players.indices || o.toId !in players.indices) return false
+        val a = players[o.fromId]
+        val b = players[o.toId]
+        if (a.bankrupt || b.bankrupt) return false
+        if (o.giveCash < 0 || o.takeCash < 0 || o.giveJailCards < 0 || o.takeJailCards < 0) return false
+        if (a.cash < o.giveCash || b.cash < o.takeCash) return false
+        if (a.jailCards < o.giveJailCards || b.jailCards < o.takeJailCards) return false
+        if (o.giveProperties.distinct().size != o.giveProperties.size) return false
+        if (o.takeProperties.distinct().size != o.takeProperties.size) return false
+        for (i in o.giveProperties) if (!tradable(i, o.fromId)) return false
+        for (i in o.takeProperties) if (!tradable(i, o.toId)) return false
+        val empty = o.giveCash == 0 && o.takeCash == 0 && o.giveJailCards == 0 && o.takeJailCards == 0 &&
+            o.giveProperties.isEmpty() && o.takeProperties.isEmpty()
+        return !empty
+    }
+
+    fun proposeTrade(o: TradeOffer): Boolean {
+        if (!canManage() || o.fromId != current || !tradeValid(o)) return false
+        trade = o
+        phaseBeforeTrade = phase
+        phase = Phase.TRADE
+        say("${players[o.fromId].name} proposes a trade to ${players[o.toId].name}")
+        return true
+    }
+
+    fun acceptTrade(): Boolean {
+        val o = trade ?: return false
+        if (phase != Phase.TRADE || !tradeValid(o)) return false
+        // A mortgaged property changes hands with 10% interest owed to the bank by its new owner.
+        val interestTo = o.giveProperties.filter { props.getValue(it).mortgaged }.sumOf { Rules.mortgageValue(it) / 10 }
+        val interestFrom = o.takeProperties.filter { props.getValue(it).mortgaged }.sumOf { Rules.mortgageValue(it) / 10 }
+        val fromCash = players[o.fromId].cash - o.giveCash + o.takeCash - interestFrom
+        val toCash = players[o.toId].cash + o.giveCash - o.takeCash - interestTo
+        if (fromCash < 0 || toCash < 0) return false
+        setP(o.fromId) { it.copy(cash = fromCash, jailCards = it.jailCards - o.giveJailCards + o.takeJailCards) }
+        setP(o.toId) { it.copy(cash = toCash, jailCards = it.jailCards + o.giveJailCards - o.takeJailCards) }
+        for (i in o.giveProperties) props[i] = props.getValue(i).copy(ownerId = o.toId)
+        for (i in o.takeProperties) props[i] = props.getValue(i).copy(ownerId = o.fromId)
+        say("${players[o.toId].name} accepted the trade with ${players[o.fromId].name}")
+        trade = null
+        phase = phaseBeforeTrade
+        return true
+    }
+
+    fun rejectTrade(): Boolean {
+        val o = trade ?: return false
+        if (phase != Phase.TRADE) return false
+        say("${players[o.toId].name} declined the trade")
+        trade = null
+        phase = phaseBeforeTrade
+        return true
+    }
+
+    // ---- debts and bankruptcy ----
+    private fun buildingSaleValue(id: Int): Int {
+        var t = 0
+        for ((idx, st) in props) {
+            if (st.ownerId == id && st.houses > 0) {
+                val sp = streetOf(idx) ?: continue
+                t += st.houses * sp.houseCost / 2
+            }
+        }
+        return t
+    }
+
+    private fun liquidationValue(id: Int): Int {
+        var t = buildingSaleValue(id)
+        for ((idx, st) in props) {
+            if (st.ownerId == id && !st.mortgaged) t += Rules.mortgageValue(idx)
+        }
+        return t
+    }
+
+    fun payDebt(): Boolean {
+        if (phase != Phase.DEBT || debts.isEmpty()) return false
+        val d = debts[0]
+        if (players[d.debtorId].cash < d.amount) return false
+        setP(d.debtorId) { it.copy(cash = it.cash - d.amount) }
+        val cr = d.creditorId
+        if (cr != null) gain(cr, d.amount) else if (config.freeParkingJackpot) pot += d.amount
+        debts.removeAt(0)
+        say("${players[d.debtorId].name} paid ${money(d.amount)}")
+        if (debts.isEmpty()) {
+            phase = Phase.AWAIT_END_TURN
+            settle()
+        }
+        return true
+    }
+
+    fun bankruptcyAction(pid: Int): Boolean {
+        if (phase != Phase.DEBT || debts.isEmpty() || debts[0].debtorId != pid) return false
+        val cr = debts[0].creditorId
+        say("${players[pid].name} declares bankruptcy")
+        declareBankrupt(pid, cr)
+        if (phase != Phase.GAME_OVER && debts.isEmpty()) {
+            phase = Phase.AWAIT_END_TURN
+            settle()
+        }
+        return true
+    }
+
+    private fun declareBankrupt(id: Int, creditor: Int?) {
+        val p = players[id]
+        val cashHeld = p.cash + buildingSaleValue(id)
+        for ((idx, st) in props.entries.toList()) {
+            if (st.ownerId == id) {
+                if (st.houses == 5) hotelsLeft++ else housesLeft += st.houses
+                props[idx] = if (creditor != null) {
+                    PropertyState(ownerId = creditor, mortgaged = st.mortgaged)
+                } else {
+                    PropertyState()
+                }
+            }
+        }
+        if (creditor != null) {
+            setP(creditor) { it.copy(cash = it.cash + cashHeld, jailCards = it.jailCards + p.jailCards) }
+        }
+        setP(id) { it.copy(cash = 0, bankrupt = true, jailCards = 0, inJail = false) }
+        debts.removeAll { it.debtorId == id }
+        for (i in debts.indices) {
+            if (debts[i].creditorId == id) debts[i] = debts[i].copy(creditorId = null)
+        }
+        val alive = players.filter { !it.bankrupt }
+        if (alive.size == 1) {
+            winner = alive[0].id
+            phase = Phase.GAME_OVER
+            say("${alive[0].name} wins the game!")
+        }
+    }
+
+    private fun pay(payerId: Int, creditor: Int?, amount: Int) {
+        if (amount <= 0) return
+        val payer = players[payerId]
+        if (payer.cash >= amount) {
+            setP(payerId) { it.copy(cash = it.cash - amount) }
+            if (creditor != null) {
+                gain(creditor, amount)
+            } else if (config.freeParkingJackpot) {
+                pot += amount
+            }
+            return
+        }
+        if (payer.cash + liquidationValue(payerId) >= amount) {
+            debts.add(Debt(payerId, creditor, amount))
+            phase = Phase.DEBT
+            say("${payer.name} owes ${money(amount)} and must raise cash")
+            return
+        }
+        say("${payer.name} cannot pay ${money(amount)} and is bankrupt")
+        declareBankrupt(payerId, creditor)
+    }
+
     // ---- movement and landing ----
     private fun settle() {
-        if (phase == Phase.AWAIT_BUY_DECISION || phase == Phase.GAME_OVER) return
+        if (phase == Phase.AWAIT_BUY_DECISION || phase == Phase.AUCTION || phase == Phase.DEBT ||
+            phase == Phase.TRADE || phase == Phase.GAME_OVER
+        ) return
         val p = me()
         if (rollAgain && !p.inJail && !p.bankrupt) {
             phase = Phase.AWAIT_ROLL
@@ -260,6 +599,9 @@ private class Work(private val base: GameState) {
             if (me().cash >= price) {
                 phase = Phase.AWAIT_BUY_DECISION
                 say("${me().name} can buy ${sp.name} for ${money(price)}")
+            } else if (config.auctionsEnabled) {
+                say("${me().name} cannot afford ${sp.name}")
+                startAuction(sp.index)
             } else {
                 say("${me().name} cannot afford ${sp.name}")
             }
@@ -293,42 +635,6 @@ private class Work(private val base: GameState) {
             }
             else -> 0
         }
-
-    // ---- money ----
-    private fun pay(payerId: Int, creditor: Int?, amount: Int) {
-        if (amount <= 0) return
-        val payer = players[payerId]
-        if (payer.cash >= amount) {
-            setP(payerId) { it.copy(cash = it.cash - amount) }
-            if (creditor != null) {
-                gain(creditor, amount)
-            } else if (config.freeParkingJackpot) {
-                pot += amount
-            }
-            return
-        }
-        say("${payer.name} cannot pay ${money(amount)} and is bankrupt")
-        declareBankrupt(payerId, creditor, payer.cash)
-    }
-
-    private fun declareBankrupt(id: Int, creditor: Int?, cashHeld: Int) {
-        val p = players[id]
-        for ((idx, st) in props.entries.toList()) {
-            if (st.ownerId == id) {
-                props[idx] = if (creditor != null) PropertyState(ownerId = creditor) else PropertyState()
-            }
-        }
-        if (creditor != null) {
-            setP(creditor) { it.copy(cash = it.cash + cashHeld, jailCards = it.jailCards + p.jailCards) }
-        }
-        setP(id) { it.copy(cash = 0, bankrupt = true, jailCards = 0, inJail = false) }
-        val alive = players.filter { !it.bankrupt }
-        if (alive.size == 1) {
-            winner = alive[0].id
-            phase = Phase.GAME_OVER
-            say("${alive[0].name} wins the game!")
-        }
-    }
 
     // ---- cards ----
     private fun draw(deck: DeckType, total: Int) {

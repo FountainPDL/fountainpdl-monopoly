@@ -3,6 +3,7 @@ package com.fountainpdl.monopoly.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,49 +55,132 @@ import com.fountainpdl.monopoly.engine.Player
 import com.fountainpdl.monopoly.engine.purchasePrice
 import kotlinx.coroutines.delay
 
+private sealed interface Sheet {
+    data object None : Sheet
+    data object Portfolio : Sheet
+    data object Trade : Sheet
+    data class Deed(val index: Int) : Sheet
+}
+
 @Composable
 fun BoardScreen(state: GameState, onAction: (Action) -> Unit, onExit: () -> Unit) {
     val anim = remember { BoardAnim(state.players.map { it.position }) }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    var sheet by remember { mutableStateOf<Sheet>(Sheet.None) }
+    var prevProps by remember { mutableStateOf(state.properties) }
+
+    val acting = state.players[state.actingId]
+    val actingIsAi = Ai.isAi(acting.kind)
+    // The human whose screen this is. In vs-AI games it stays the same person while computers play.
+    val viewerId = if (!actingIsAi) {
+        acting.id
+    } else {
+        state.players.firstOrNull { !Ai.isAi(it.kind) && !it.bankrupt }?.id ?: acting.id
+    }
+    val canAct = !actingIsAi && !anim.busy && state.phase != Phase.GAME_OVER
 
     // Plays dice, hops and cards whenever a new roll arrives from the engine.
     LaunchedEffect(state.rollCounter) { anim.play(state) }
 
+    // A golden ring pulses on any tile that was bought, built on or mortgaged.
+    LaunchedEffect(state.properties) {
+        val changed = state.properties.filter { (k, v) -> prevProps[k] != v }.keys.toList()
+        prevProps = state.properties
+        if (changed.isNotEmpty()) anim.flash(changed)
+    }
+
+    // Auctions, trades and the end of the game take over the screen.
+    LaunchedEffect(state.phase) {
+        if (state.phase == Phase.AUCTION || state.phase == Phase.TRADE || state.phase == Phase.GAME_OVER) {
+            sheet = Sheet.None
+        }
+    }
+
     // Computer players act on their own once the animations have finished.
     LaunchedEffect(state, anim.busy) {
-        val p = state.players[state.currentPlayerId]
+        val p = state.players[state.actingId]
         if (!anim.busy && Ai.isAi(p.kind) && state.phase != Phase.GAME_OVER) {
             delay(800)
             if (!anim.busy) Ai.choose(state)?.let { onAction(it) }
         }
     }
 
-    FountainBackground {
-        Column(Modifier.fillMaxSize()) {
-            TopBar(state, onExit)
+    Box(Modifier.fillMaxSize()) {
+        FountainBackground {
+            Column(Modifier.fillMaxSize()) {
+                TopBar(state, onExit)
 
-            BoardArea(
-                state = state,
-                anim = anim,
-                scale = scale,
-                offset = offset,
-                onTransform = { pan, zoom ->
-                    scale = (scale * zoom).coerceIn(1f, 4f)
-                    offset = if (scale <= 1f) Offset.Zero else offset + pan
-                },
-            )
+                BoardArea(
+                    state = state,
+                    anim = anim,
+                    scale = scale,
+                    offset = offset,
+                    onTransform = { pan, zoom ->
+                        scale = (scale * zoom).coerceIn(1f, 4f)
+                        offset = if (scale <= 1f) Offset.Zero else offset + pan
+                    },
+                    onTapTile = { idx ->
+                        if (Board.spaces[idx].purchasePrice() != null) sheet = Sheet.Deed(idx)
+                    },
+                )
 
-            Column(
-                Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                ActionPanel(state, anim, onAction)
-                LogPanel(state)
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ActionPanel(
+                        state = state,
+                        anim = anim,
+                        onAction = onAction,
+                        onOpenProperties = { sheet = Sheet.Portfolio },
+                        onOpenTrade = { sheet = Sheet.Trade },
+                    )
+                    LogPanel(state)
+                }
             }
+        }
+
+        if (state.phase == Phase.AUCTION && !anim.busy) {
+            AuctionOverlay(state, canAct, onAction)
+        }
+        if (state.phase == Phase.TRADE && !anim.busy) {
+            TradeOfferOverlay(state, canAct, onAction)
+        }
+
+        when (val sh = sheet) {
+            Sheet.None -> {}
+            Sheet.Portfolio -> PortfolioSheet(
+                state = state,
+                viewerId = viewerId,
+                canAct = canAct,
+                onOpenDeed = { sheet = Sheet.Deed(it) },
+                onTrade = if (state.phase == Phase.AWAIT_ROLL || state.phase == Phase.AWAIT_END_TURN) {
+                    { sheet = Sheet.Trade }
+                } else {
+                    null
+                },
+                onClose = { sheet = Sheet.None },
+            )
+            Sheet.Trade -> TradeComposer(
+                state = state,
+                viewerId = viewerId,
+                onPropose = { offer ->
+                    sheet = Sheet.None
+                    onAction(Action.ProposeTrade(offer))
+                },
+                onClose = { sheet = Sheet.None },
+            )
+            is Sheet.Deed -> DeedSheet(
+                state = state,
+                idx = sh.index,
+                canAct = canAct,
+                onAction = onAction,
+                onClose = { sheet = Sheet.None },
+            )
         }
     }
 }
@@ -112,20 +197,20 @@ private fun TopBar(state: GameState, onExit: () -> Unit) {
             Modifier.weight(1f).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            state.players.forEach { PlayerChip(it, state, it.id == state.currentPlayerId) }
+            state.players.forEach { PlayerChip(it, state, it.id == state.actingId) }
         }
     }
 }
 
 @Composable
-private fun PlayerChip(p: Player, state: GameState, isCurrent: Boolean) {
+private fun PlayerChip(p: Player, state: GameState, isActing: Boolean) {
     val shape = RoundedCornerShape(14.dp)
     val color = TokenColors[p.tokenId % TokenColors.size]
     Row(
         Modifier
             .clip(shape)
-            .background(if (isCurrent) FP.Card else FP.Panel.copy(alpha = 0.7f))
-            .border(if (isCurrent) 2.dp else 1.dp, if (isCurrent) FP.Gold else FP.Violet.copy(alpha = 0.25f), shape)
+            .background(if (isActing) FP.Card else FP.Panel.copy(alpha = 0.7f))
+            .border(if (isActing) 2.dp else 1.dp, if (isActing) FP.Gold else FP.Violet.copy(alpha = 0.25f), shape)
             .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -157,7 +242,12 @@ private fun BoardArea(
     scale: Float,
     offset: Offset,
     onTransform: (Offset, Float) -> Unit,
+    onTapTile: (Int) -> Unit,
 ) {
+    val curScale by rememberUpdatedState(scale)
+    val curOffset by rememberUpdatedState(offset)
+    val tapHandler by rememberUpdatedState(onTapTile)
+
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
@@ -165,6 +255,21 @@ private fun BoardArea(
             .clipToBounds()
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, zoom, _ -> onTransform(pan, zoom) }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures { pos ->
+                    val w = size.width.toFloat()
+                    val mid = Offset(w / 2f, w / 2f)
+                    // undo the zoom and pan so the tap lands on the right tile
+                    val local = (pos - mid - curOffset) / curScale + mid
+                    val cell = w / 11f
+                    val col = (local.x / cell).toInt()
+                    val row = (local.y / cell).toInt()
+                    if (local.x >= 0f && local.y >= 0f && col in 0..10 && row in 0..10) {
+                        val idx = (0 until Board.SIZE).firstOrNull { cellFor(it) == (col to row) }
+                        if (idx != null) tapHandler(idx)
+                    }
+                }
             },
     ) {
         val cellDp = maxWidth / 11
@@ -220,8 +325,27 @@ private fun BoardCenter(state: GameState, anim: BoardAnim, cell: Dp) {
 }
 
 @Composable
-private fun ActionPanel(state: GameState, anim: BoardAnim, onAction: (Action) -> Unit) {
-    val p = state.players[state.currentPlayerId]
+private fun ManageRow(
+    state: GameState,
+    onOpenProperties: () -> Unit,
+    onOpenTrade: () -> Unit,
+    canTrade: Boolean,
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        GhostButton("Properties", onOpenProperties, Modifier.weight(1f))
+        if (canTrade) GhostButton("Trade", onOpenTrade, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun ActionPanel(
+    state: GameState,
+    anim: BoardAnim,
+    onAction: (Action) -> Unit,
+    onOpenProperties: () -> Unit,
+    onOpenTrade: () -> Unit,
+) {
+    val p = state.players[state.actingId]
     val cur = state.config.currency
     Panel(Modifier.fillMaxWidth()) {
         if (state.phase == Phase.GAME_OVER) {
@@ -229,6 +353,12 @@ private fun ActionPanel(state: GameState, anim: BoardAnim, onAction: (Action) ->
             Text("${w?.name ?: "Nobody"} wins!", fontSize = 24.sp, fontWeight = FontWeight.Black, color = FP.Gold)
             Text("Road to Supremacy complete.", color = FP.Violet)
             return@Panel
+        }
+        val title = when (state.phase) {
+            Phase.AUCTION -> "${p.name} to bid"
+            Phase.DEBT -> "${p.name} must pay"
+            Phase.TRADE -> "${p.name} to respond"
+            else -> "${p.name}'s turn"
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Canvas(Modifier.size(34.dp)) {
@@ -241,7 +371,7 @@ private fun ActionPanel(state: GameState, anim: BoardAnim, onAction: (Action) ->
             }
             Spacer(Modifier.width(10.dp))
             Column {
-                Text("${p.name}'s turn", fontSize = 18.sp, fontWeight = FontWeight.Black, color = FP.Gold)
+                Text(title, fontSize = 18.sp, fontWeight = FontWeight.Black, color = FP.Gold)
                 state.lastRoll?.let {
                     Text("Last roll: ${it.a} + ${it.b} = ${it.total}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -251,6 +381,8 @@ private fun ActionPanel(state: GameState, anim: BoardAnim, onAction: (Action) ->
 
         if (Ai.isAi(p.kind)) {
             Text(if (anim.busy) "Playing..." else "Thinking...", color = FP.Violet)
+            Spacer(Modifier.height(8.dp))
+            GhostButton("My properties", onOpenProperties, Modifier.fillMaxWidth())
             return@Panel
         }
         if (anim.busy) {
@@ -279,21 +411,45 @@ private fun ActionPanel(state: GameState, anim: BoardAnim, onAction: (Action) ->
                     Modifier.fillMaxWidth(),
                     big = true,
                 )
+                Spacer(Modifier.height(8.dp))
+                ManageRow(state, onOpenProperties, onOpenTrade, true)
             }
             Phase.AWAIT_BUY_DECISION -> {
                 val sp = Board.spaces[p.position]
                 val price = sp.purchasePrice() ?: 0
                 Text(sp.name, fontSize = 20.sp, fontWeight = FontWeight.Black)
                 Text("For sale: ${cur.format(price)}", color = FP.Gold, fontWeight = FontWeight.Bold)
+                Text("Skip it and the property goes to auction.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GoldButton("BUY", { onAction(Action.BuyProperty) }, Modifier.weight(1f), big = true)
-                    GhostButton("Skip", { onAction(Action.DeclineProperty) }, Modifier.weight(1f))
+                    GhostButton("Auction", { onAction(Action.DeclineProperty) }, Modifier.weight(1f))
                 }
+                Spacer(Modifier.height(8.dp))
+                GhostButton("Raise cash (properties)", onOpenProperties, Modifier.fillMaxWidth())
             }
             Phase.AWAIT_END_TURN -> {
                 GoldButton("END TURN", { onAction(Action.EndTurn) }, Modifier.fillMaxWidth(), big = true)
+                Spacer(Modifier.height(8.dp))
+                ManageRow(state, onOpenProperties, onOpenTrade, true)
             }
+            Phase.DEBT -> {
+                val d = state.debts.firstOrNull()
+                if (d != null) {
+                    val to = d.creditorId?.let { state.players[it].name } ?: "the bank"
+                    Text("You owe ${cur.format(d.amount)} to $to", fontWeight = FontWeight.Bold, color = FP.Red)
+                    Text("Your cash: ${cur.format(p.cash)}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    GoldButton("PAY ${cur.formatCompact(d.amount)}", { onAction(Action.PayDebt) }, Modifier.fillMaxWidth(), enabled = p.cash >= d.amount, big = true)
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GhostButton("Raise cash", onOpenProperties, Modifier.weight(1f))
+                        GhostButton("Give up", { onAction(Action.DeclareBankruptcy(p.id)) }, Modifier.weight(1f))
+                    }
+                }
+            }
+            Phase.AUCTION -> Text("Auction in progress.", color = FP.Violet)
+            Phase.TRADE -> Text("Trade offer waiting for an answer.", color = FP.Violet)
             else -> {}
         }
     }

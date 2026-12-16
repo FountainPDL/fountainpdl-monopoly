@@ -7,18 +7,19 @@ App ID stays com.fountainpdl.monopoly so installs upgrade in place.
 - [x] 1. Project transformation: name, palette, icon, crest, naira economy, editable board data
 - [ ] 2. Complete engine
   - [x] roll, move, doubles, jail, GO, buy, rent, tax, cards, bankruptcy to a player or bank
-  - [ ] auctions
-  - [ ] building (even build, house/hotel supply)
-  - [ ] mortgages
-  - [ ] trading
-  - [ ] debt: sell and mortgage before bankruptcy
+  - [x] auctions (sequential bidding, min raise N10,000)
+  - [x] building (even build, house/hotel supply)
+  - [x] mortgages (unmortgage costs +10%)
+  - [x] trading (cash, properties, jail cards; AI answers offers)
+  - [x] debt: sell and mortgage before bankruptcy
   - [ ] house rules (Free Parking jackpot, double GO, no auctions)
   - [ ] Event list for animations
 - [ ] 3. Visual assets
   - [x] 8 drawn tokens (crown, tower, car, top hat, gem, house, coin, star)
   - [x] 3D dice (rotation matrices, bounce, settle)
   - [x] board tile icons and Chance / Community Chest card piles
-  - [ ] buildings (houses and hotels), currency art, deed cards, card art, UI icon set
+  - [x] houses, hotels, mortgage stripes and owner borders on the board; deed cards
+  - [ ] currency art, card art, UI icon set
 - [ ] 4. Complete interface (property details, auction, trade, build, mortgage, dashboard, settings)
 - [ ] 5. Animation and audio
   - [x] dice roll, tile-by-tile token hops, card flip reveal
