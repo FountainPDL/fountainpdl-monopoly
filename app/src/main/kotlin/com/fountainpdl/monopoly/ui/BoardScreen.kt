@@ -1,5 +1,8 @@
 package com.fountainpdl.monopoly.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +31,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -54,6 +60,10 @@ import com.fountainpdl.monopoly.engine.Phase
 import com.fountainpdl.monopoly.engine.Player
 import com.fountainpdl.monopoly.engine.purchasePrice
 import kotlinx.coroutines.delay
+import kotlin.math.abs
+
+/** A short-lived "+N200K" or "-N50K" bubble on a player chip. */
+private data class MoneyPopup(val id: Int, val playerId: Int, val amount: Int)
 
 private sealed interface Sheet {
     data object None : Sheet
@@ -69,6 +79,9 @@ fun BoardScreen(state: GameState, onAction: (Action) -> Unit, onExit: () -> Unit
     var offset by remember { mutableStateOf(Offset.Zero) }
     var sheet by remember { mutableStateOf<Sheet>(Sheet.None) }
     var prevProps by remember { mutableStateOf(state.properties) }
+    val displayCash = remember { mutableStateMapOf<Int, Int>().also { m -> state.players.forEach { m[it.id] = it.cash } } }
+    val popups = remember { mutableStateListOf<MoneyPopup>() }
+    var popupSeq by remember { mutableIntStateOf(0) }
 
     val acting = state.players[state.actingId]
     val actingIsAi = Ai.isAi(acting.kind)
@@ -86,8 +99,34 @@ fun BoardScreen(state: GameState, onAction: (Action) -> Unit, onExit: () -> Unit
     // A golden ring pulses on any tile that was bought, built on or mortgaged.
     LaunchedEffect(state.properties) {
         val changed = state.properties.filter { (k, v) -> prevProps[k] != v }.keys.toList()
+        val builtMore = changed.any { (state.properties[it]?.houses ?: 0) > (prevProps[it]?.houses ?: 0) }
         prevProps = state.properties
-        if (changed.isNotEmpty()) anim.flash(changed)
+        if (changed.isNotEmpty()) {
+            if (builtMore) SoundFx.play(Sfx.BUILD)
+            anim.flash(changed)
+        }
+    }
+
+    // Cash counters and +/- bubbles update once the turn's animation has finished.
+    LaunchedEffect(state.players.map { it.cash }, anim.busy) {
+        if (anim.busy) return@LaunchedEffect
+        var up = false
+        var down = false
+        for (p in state.players) {
+            val old = displayCash[p.id] ?: p.cash
+            val delta = p.cash - old
+            if (delta != 0) {
+                popups.add(MoneyPopup(popupSeq++, p.id, delta))
+                if (delta > 0) up = true else down = true
+            }
+            displayCash[p.id] = p.cash
+        }
+        if (up) SoundFx.play(Sfx.COIN) else if (down) SoundFx.play(Sfx.PAY)
+    }
+
+    // A tick for every auction bid, and a fanfare at the end.
+    LaunchedEffect(state.auction?.currentBid) {
+        if ((state.auction?.currentBid ?: 0) > 0) SoundFx.play(Sfx.BID)
     }
 
     // Auctions, trades and the end of the game take over the screen.
@@ -95,6 +134,7 @@ fun BoardScreen(state: GameState, onAction: (Action) -> Unit, onExit: () -> Unit
         if (state.phase == Phase.AUCTION || state.phase == Phase.TRADE || state.phase == Phase.GAME_OVER) {
             sheet = Sheet.None
         }
+        if (state.phase == Phase.GAME_OVER) SoundFx.play(Sfx.WIN)
     }
 
     // Computer players act on their own once the animations have finished.
@@ -109,7 +149,7 @@ fun BoardScreen(state: GameState, onAction: (Action) -> Unit, onExit: () -> Unit
     Box(Modifier.fillMaxSize()) {
         FountainBackground {
             Column(Modifier.fillMaxSize()) {
-                TopBar(state, onExit)
+                TopBar(state, displayCash, popups, { popups.remove(it) }, onExit)
 
                 BoardArea(
                     state = state,
@@ -186,26 +226,60 @@ fun BoardScreen(state: GameState, onAction: (Action) -> Unit, onExit: () -> Unit
 }
 
 @Composable
-private fun TopBar(state: GameState, onExit: () -> Unit) {
+private fun TopBar(
+    state: GameState,
+    displayCash: Map<Int, Int>,
+    popups: List<MoneyPopup>,
+    onPopupDone: (MoneyPopup) -> Unit,
+    onExit: () -> Unit,
+) {
+    var soundOn by remember { mutableStateOf(SoundFx.enabled) }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GhostButton("Menu", onExit, Modifier.width(72.dp).height(40.dp))
+        GhostButton("Menu", onExit, Modifier.width(64.dp).height(40.dp))
+        Spacer(Modifier.width(4.dp))
+        GhostButton(
+            if (soundOn) "Sound" else "Muted",
+            {
+                soundOn = !soundOn
+                SoundFx.setSound(soundOn)
+            },
+            Modifier.width(70.dp).height(40.dp),
+        )
         Spacer(Modifier.width(8.dp))
         Row(
             Modifier.weight(1f).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            state.players.forEach { PlayerChip(it, state, it.id == state.actingId) }
+            state.players.forEach { pl ->
+                PlayerChip(
+                    p = pl,
+                    state = state,
+                    shownCash = displayCash[pl.id] ?: pl.cash,
+                    popup = popups.lastOrNull { q -> q.playerId == pl.id },
+                    isActing = pl.id == state.actingId,
+                    onPopupDone = onPopupDone,
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun PlayerChip(p: Player, state: GameState, isActing: Boolean) {
+private fun PlayerChip(
+    p: Player,
+    state: GameState,
+    shownCash: Int,
+    popup: MoneyPopup?,
+    isActing: Boolean,
+    onPopupDone: (MoneyPopup) -> Unit,
+) {
     val shape = RoundedCornerShape(14.dp)
     val color = TokenColors[p.tokenId % TokenColors.size]
+    val cur = state.config.currency
+    val cashCount by animateIntAsState(shownCash, tween(700), label = "cash")
     Row(
         Modifier
             .clip(shape)
@@ -219,14 +293,33 @@ private fun PlayerChip(p: Player, state: GameState, isActing: Boolean) {
         }
         Spacer(Modifier.width(6.dp))
         Column {
+            if (popup != null) {
+                val pop = remember(popup.id) { Animatable(1.6f) }
+                LaunchedEffect(popup.id) {
+                    pop.animateTo(1f, tween(350))
+                    delay(1100)
+                    onPopupDone(popup)
+                }
+                Text(
+                    (if (popup.amount > 0) "+" else "-") + cur.formatCompact(abs(popup.amount)),
+                    fontWeight = FontWeight.Black,
+                    fontSize = 12.sp,
+                    color = if (popup.amount > 0) Color(0xFF6BFF9E) else FP.Red,
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = pop.value
+                        scaleY = pop.value
+                    },
+                )
+            } else {
+                Text(
+                    if (p.bankrupt) "${p.name} (out)" else p.name,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    color = if (p.bankrupt) Color(0xFF8A82A8) else Color.White,
+                )
+            }
             Text(
-                if (p.bankrupt) "${p.name} (out)" else p.name,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
-                color = if (p.bankrupt) Color(0xFF8A82A8) else Color.White,
-            )
-            Text(
-                state.config.currency.formatCompact(p.cash),
+                cur.formatCompact(cashCount),
                 fontWeight = FontWeight.Black,
                 fontSize = 12.sp,
                 color = FP.Gold,
@@ -306,6 +399,14 @@ private fun BoardCenter(state: GameState, anim: BoardAnim, cell: Dp) {
     ) {
         Text("ROAD TO", color = FP.Gold, fontWeight = FontWeight.Bold, fontSize = (cell.value * 0.40f).sp, letterSpacing = 4.sp)
         Text("SUPREMACY", color = Color.White, fontWeight = FontWeight.Black, fontSize = (cell.value * 0.72f).sp, letterSpacing = 2.sp)
+        if (state.freeParkingPot > 0) {
+            Text(
+                "Free Parking: ${state.config.currency.formatCompact(state.freeParkingPot)}",
+                color = FP.GoldLight,
+                fontWeight = FontWeight.Bold,
+                fontSize = (cell.value * 0.36f).sp,
+            )
+        }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             Row(horizontalArrangement = Arrangement.spacedBy(cell * 0.2f)) {
                 Dice3D(roll.a, anim.diceProgress, anim.diceSeed, Modifier.size(cell * 2.3f))

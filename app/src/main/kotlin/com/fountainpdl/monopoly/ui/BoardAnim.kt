@@ -58,6 +58,7 @@ class BoardAnim(initial: List<Int>) {
         hopTo = to
         hopArc = arc
         hopT = 0f
+        SoundFx.play(if (arc) Sfx.HOP else Sfx.JAIL)
         animate(0f, 1f, animationSpec = tween(ms, easing = LinearEasing)) { v, _ -> hopT = v }
         shown[id] = to
         movingId = -1
@@ -72,6 +73,7 @@ class BoardAnim(initial: List<Int>) {
         val roll = state.lastRoll
         if (roll != null) {
             shownRoll = roll
+            SoundFx.play(Sfx.DICE)
             diceSeed = state.rollCounter * 7 + 3
             diceProgress = 0f
             animate(0f, 1f, animationSpec = tween(1100, easing = LinearEasing)) { v, _ -> diceProgress = v }
@@ -87,12 +89,14 @@ class BoardAnim(initial: List<Int>) {
                 hop(who, pos, next, 210, true)
                 pos = next
             }
+            SoundFx.play(Sfx.LAND)
         }
 
         // 3. cards are revealed in the middle of the board
         for (cid in state.cardIds) {
             val c = Cards.byId[cid] ?: continue
             card = c
+            SoundFx.play(Sfx.CARD)
             cardWho = state.players.getOrNull(who)?.name ?: ""
             cardAuto = who in state.players.indices && Ai.isAi(state.players[who].kind)
             cardDismissed = false

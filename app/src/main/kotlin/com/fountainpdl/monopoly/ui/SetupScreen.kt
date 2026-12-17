@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,6 +52,9 @@ fun SetupScreen(onBack: () -> Unit, onStart: (GameState) -> Unit) {
     var humans by remember { mutableIntStateOf(2) }
     var kind by remember { mutableStateOf(PlayerKind.AI_NORMAL) }
     var token by remember { mutableIntStateOf(0) }
+    var jackpot by remember { mutableStateOf(false) }
+    var doubleGo by remember { mutableStateOf(false) }
+    var auctions by remember { mutableStateOf(true) }
     val total = if (mode == Mode.VS_AI) aiCount + 1 else humans
     val config = GameConfig()
 
@@ -135,6 +139,13 @@ fun SetupScreen(onBack: () -> Unit, onStart: (GameState) -> Unit) {
             }
 
             Panel(Modifier.fillMaxWidth()) {
+                SectionLabel("House rules")
+                RuleToggle("Free Parking jackpot", "Taxes and fees collect in the middle. Land on Free Parking to win the pot.", jackpot) { jackpot = it }
+                RuleToggle("Double GO", "Landing exactly on GO pays the salary twice.", doubleGo) { doubleGo = it }
+                RuleToggle("Auctions", "Unbought properties go to auction.", auctions) { auctions = it }
+            }
+
+            Panel(Modifier.fillMaxWidth()) {
                 SectionLabel("Game")
                 Text("Players: $total", fontWeight = FontWeight.Bold)
                 Text(
@@ -152,7 +163,17 @@ fun SetupScreen(onBack: () -> Unit, onStart: (GameState) -> Unit) {
                     } else {
                         List(humans) { Seat("Player ${it + 1}", PlayerKind.HUMAN) }
                     }
-                    onStart(GameState.create(seats, GameConfig(seed = System.currentTimeMillis())))
+                    onStart(
+                        GameState.create(
+                            seats,
+                            GameConfig(
+                                seed = System.currentTimeMillis(),
+                                freeParkingJackpot = jackpot,
+                                doubleGoOnLanding = doubleGo,
+                                auctionsEnabled = auctions,
+                            ),
+                        ),
+                    )
                 },
                 Modifier.fillMaxWidth(),
                 big = true,
@@ -177,5 +198,20 @@ private fun Stepper(value: Int, min: Int, max: Int, onChange: (Int) -> Unit) {
             modifier = Modifier.padding(horizontal = 28.dp),
         )
         GhostButton("+", { onChange(value + 1) }, Modifier.width(60.dp), enabled = value < max)
+    }
+}
+
+@Composable
+private fun RuleToggle(title: String, hint: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Bold)
+            Text(hint, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(10.dp))
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }

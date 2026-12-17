@@ -89,6 +89,10 @@ data class GameState(
     val debts: List<Debt> = emptyList(),
     val trade: TradeOffer? = null,
     val phaseBeforeTrade: Phase = Phase.AWAIT_ROLL,
+    /** Properties released by a bankruptcy to the bank, waiting to be auctioned one by one. */
+    val pendingAuctions: List<Int> = emptyList(),
+    /** True once a trade was proposed this turn (stops the computer from asking again). */
+    val tradeTried: Boolean = false,
 ) {
     /** The player who must act right now (differs from the current player in auctions, debts and trades). */
     val actingId: Int

@@ -58,7 +58,29 @@ object Ai {
                 if (legal(s, a)) return a
             }
         }
+        proposeTrade(s, p)?.let { return it }
         return Action.EndTurn
+    }
+
+    /** Normal and hard computers sometimes offer cash for the last street they need to complete a set. */
+    private fun proposeTrade(s: GameState, p: Player): Action? {
+        if (p.kind == PlayerKind.AI_EASY || s.tradeTried) return null
+        if ((s.turnNumber / s.players.size) % 3 != 2) return null
+        val res = reserve(p.kind)
+        for (g in buildOrder) {
+            val streets = Board.streetsIn(g)
+            val mine = streets.filter { Rules.owner(s, it.index) == p.id }
+            val missing = streets.filter { Rules.owner(s, it.index) != p.id }
+            if (mine.isEmpty() || missing.size != 1) continue
+            val target = missing[0]
+            val q = Rules.owner(s, target.index) ?: continue
+            if (s.players[q].bankrupt) continue
+            val offerCash = ((target.price * 2) / 10_000) * 10_000
+            if (p.cash - offerCash < res) continue
+            val a = Action.ProposeTrade(TradeOffer(fromId = p.id, toId = q, giveCash = offerCash, takeProperties = listOf(target.index)))
+            if (legal(s, a)) return a
+        }
+        return null
     }
 
     // ---- auctions ----

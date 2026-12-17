@@ -351,4 +351,85 @@ class EngineTest {
         }
         assertEquals(1, found)
     }
+
+    @Test fun bankruptcyToTheBankAuctionsItsProperties() {
+        for (seed in 0L..600L) {
+            val three = GameState.create(List(3) { Seat("P$it", PlayerKind.HUMAN) }, GameConfig(seed = seed))
+            val base = withCash(ownAll(three, 0, 1, 3, 6, 8, 9), 0, 100_000)
+            val s = Engine.apply(base, Action.RollDice)
+            if (s.lastRoll!!.total != 4) continue
+            assertEquals(Phase.DEBT, s.phase)
+            var t = Engine.apply(s, Action.DeclareBankruptcy(0))
+            assertEquals(Phase.AUCTION, t.phase)
+            assertEquals(1, t.auction!!.spaceIndex)
+            assertEquals(4, t.pendingAuctions.size)
+            var guard = 0
+            while (t.phase == Phase.AUCTION && guard < 40) {
+                guard++
+                t = Engine.apply(t, Action.PassAuction(t.actingId))
+            }
+            assertEquals(Phase.AWAIT_ROLL, t.phase)
+            assertEquals(1, t.currentPlayerId)
+            assertTrue(t.players[0].bankrupt)
+            return
+        }
+        assertTrue(false, "no seed produced a debt")
+    }
+
+    @Test fun freeParkingJackpotCollectsTaxes() {
+        for (seed in 0L..600L) {
+            val base = GameState.create(
+                listOf(Seat("A", PlayerKind.HUMAN), Seat("B", PlayerKind.HUMAN)),
+                GameConfig(seed = seed, freeParkingJackpot = true),
+            )
+            val s = Engine.apply(base, Action.RollDice)
+            if (s.lastRoll!!.total != 4) continue
+            assertEquals(200_000, s.freeParkingPot)
+            return
+        }
+        assertTrue(false, "no seed rolled a 4")
+    }
+
+    @Test fun doubleGoPaysTwiceWhenLandingExactlyOnGo() {
+        for (seed in 0L..600L) {
+            val base = GameState.create(
+                listOf(Seat("A", PlayerKind.HUMAN), Seat("B", PlayerKind.HUMAN)),
+                GameConfig(seed = seed, doubleGoOnLanding = true),
+            )
+            val at38 = base.copy(players = base.players.mapIndexed { i, p -> if (i == 0) p.copy(position = 38) else p })
+            val s = Engine.apply(at38, Action.RollDice)
+            if (s.lastRoll!!.total != 2) continue
+            assertEquals(1_500_000 + 400_000, s.players[0].cash)
+            return
+        }
+        assertTrue(false, "no seed rolled a 2")
+    }
+
+    @Test fun decliningWithAuctionsOffSkipsTheAuction() {
+        for (seed in 0L..300L) {
+            val base = GameState.create(
+                listOf(Seat("A", PlayerKind.HUMAN), Seat("B", PlayerKind.HUMAN)),
+                GameConfig(seed = seed, auctionsEnabled = false),
+            )
+            val s = Engine.apply(base, Action.RollDice)
+            if (s.phase != Phase.AWAIT_BUY_DECISION) continue
+            val d = Engine.apply(s, Action.DeclineProperty)
+            assertTrue(d.phase != Phase.AUCTION)
+            return
+        }
+        assertTrue(false, "no seed landed on a property")
+    }
+
+    @Test fun computerPlayersCanProposeTrades() {
+        val st = GameState.create(listOf(Seat("H", PlayerKind.HUMAN), Seat("Bot", PlayerKind.AI_NORMAL)))
+        val s = ownAll(ownAll(st, 1, 1), 0, 3).copy(currentPlayerId = 1, phase = Phase.AWAIT_END_TURN, turnNumber = 4)
+        val a = Ai.choose(s)
+        assertTrue(a is Action.ProposeTrade)
+        assertEquals(listOf(3), (a as Action.ProposeTrade).offer.takeProperties)
+        val after = Engine.apply(s, a)
+        assertEquals(Phase.TRADE, after.phase)
+        assertEquals(0, after.actingId)
+        val done = Engine.apply(after, Action.RejectTrade)
+        assertTrue(Ai.choose(done) == Action.EndTurn, "only one proposal per turn")
+    }
 }

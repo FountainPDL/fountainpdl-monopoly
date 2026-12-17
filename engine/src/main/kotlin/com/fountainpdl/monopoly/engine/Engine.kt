@@ -64,6 +64,8 @@ private class Work(private val base: GameState) {
     private val debts = base.debts.toMutableList()
     private var trade = base.trade
     private var phaseBeforeTrade = base.phaseBeforeTrade
+    private val pendingAuctions = base.pendingAuctions.toMutableList()
+    private var tradeTried = base.tradeTried
 
     fun build(): GameState = base.copy(
         players = players.toList(),
@@ -90,6 +92,8 @@ private class Work(private val base: GameState) {
         debts = debts.toList(),
         trade = trade,
         phaseBeforeTrade = phaseBeforeTrade,
+        pendingAuctions = pendingAuctions.toList(),
+        tradeTried = tradeTried,
     )
 
     // ---- helpers ----
@@ -192,6 +196,7 @@ private class Work(private val base: GameState) {
         if (phase != Phase.AWAIT_END_TURN) return false
         doubles = 0
         rollAgain = false
+        tradeTried = false
         var next = (current + 1) % players.size
         while (players[next].bankrupt) next = (next + 1) % players.size
         current = next
@@ -391,6 +396,7 @@ private class Work(private val base: GameState) {
     fun proposeTrade(o: TradeOffer): Boolean {
         if (!canManage() || o.fromId != current || !tradeValid(o)) return false
         trade = o
+        tradeTried = true
         phaseBeforeTrade = phase
         phase = Phase.TRADE
         say("${players[o.fromId].name} proposes a trade to ${players[o.toId].name}")
@@ -476,8 +482,10 @@ private class Work(private val base: GameState) {
     private fun declareBankrupt(id: Int, creditor: Int?) {
         val p = players[id]
         val cashHeld = p.cash + buildingSaleValue(id)
+        val released = ArrayList<Int>()
         for ((idx, st) in props.entries.toList()) {
             if (st.ownerId == id) {
+                if (creditor == null) released.add(idx)
                 if (st.houses == 5) hotelsLeft++ else housesLeft += st.houses
                 props[idx] = if (creditor != null) {
                     PropertyState(ownerId = creditor, mortgaged = st.mortgaged)
@@ -486,6 +494,7 @@ private class Work(private val base: GameState) {
                 }
             }
         }
+        pendingAuctions.addAll(released.sorted())
         if (creditor != null) {
             setP(creditor) { it.copy(cash = it.cash + cashHeld, jailCards = it.jailCards + p.jailCards) }
         }
@@ -529,7 +538,17 @@ private class Work(private val base: GameState) {
         if (phase == Phase.AWAIT_BUY_DECISION || phase == Phase.AUCTION || phase == Phase.DEBT ||
             phase == Phase.TRADE || phase == Phase.GAME_OVER
         ) return
+        if (pendingAuctions.isNotEmpty()) {
+            startAuction(pendingAuctions.removeAt(0))
+            return
+        }
         val p = me()
+        if (p.bankrupt) {
+            // a player who just went out does not get to finish their turn
+            phase = Phase.AWAIT_END_TURN
+            endTurn()
+            return
+        }
         if (rollAgain && !p.inJail && !p.bankrupt) {
             phase = Phase.AWAIT_ROLL
             rollAgain = false
