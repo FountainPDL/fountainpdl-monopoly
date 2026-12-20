@@ -1,18 +1,26 @@
 package com.fountainpdl.monopoly.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -21,6 +29,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
 import com.fountainpdl.monopoly.engine.Board
 import com.fountainpdl.monopoly.engine.CardSpace
 import com.fountainpdl.monopoly.engine.ColorGroup
@@ -38,15 +47,19 @@ import com.fountainpdl.monopoly.engine.Utility
 import kotlin.math.PI
 import kotlin.math.sin
 
+/** The walnut frame takes this share of the board's side on each edge. */
+internal const val BOARD_FRAME = 0.045f
+
+/** Glossy enamel inlays, as on a luxury edition. */
 val GroupColors = mapOf(
-    ColorGroup.BROWN to Color(0xFF8B5A2B),
-    ColorGroup.LIGHT_BLUE to Color(0xFF7FD3F7),
-    ColorGroup.PINK to Color(0xFFE05AA0),
-    ColorGroup.ORANGE to Color(0xFFF28C28),
-    ColorGroup.RED to Color(0xFFE34453),
-    ColorGroup.YELLOW to Color(0xFFF2D335),
-    ColorGroup.GREEN to Color(0xFF2E9E57),
-    ColorGroup.DARK_BLUE to Color(0xFF3B5BDB),
+    ColorGroup.BROWN to Color(0xFF7A4A28),
+    ColorGroup.LIGHT_BLUE to Color(0xFF7FC8EE),
+    ColorGroup.PINK to Color(0xFFD94E96),
+    ColorGroup.ORANGE to Color(0xFFE8801E),
+    ColorGroup.RED to Color(0xFFD02F2F),
+    ColorGroup.YELLOW to Color(0xFFEFCB2A),
+    ColorGroup.GREEN to Color(0xFF239A55),
+    ColorGroup.DARK_BLUE to Color(0xFF2A4BC0),
 )
 
 /** Grid (col, row) on an 11x11 board. GO is bottom-right; play runs clockwise. */
@@ -62,44 +75,147 @@ private fun tileCenter(i: Int, cell: Float): Offset {
     return Offset(cx * cell + cell / 2f, cy * cell + cell / 2f)
 }
 
-private val TileBg = Color(0xFF1C1338)
-private val TileText = Color(0xFFEDE6FF)
+private val LeatherInk = Color(0xFF3A2410)
+
+private fun foil(y0: Float, y1: Float): Brush =
+    Brush.verticalGradient(listOf(FP.GoldLight, FP.Gold, FP.GoldDark), y0, y1)
 
 @Composable
 fun BoardCanvas(state: GameState, anim: BoardAnim, modifier: Modifier = Modifier) {
     val tm = rememberTextMeasurer()
     val currency = state.config.currency
-    Canvas(modifier) {
-        val side = size.minDimension
-        val cell = side / 11f
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier) {
+        val sidePx = with(density) { maxWidth.roundToPx() }
+        val tex = remember(sidePx) { makeBoardTextures(sidePx) }
+        Canvas(Modifier.fillMaxSize()) {
+            val side = size.minDimension
+            val f = side * BOARD_FRAME
+            val inner = side - 2f * f
+            val cell = inner / 11f
 
+            drawFrame(tex, side, f)
+            translate(f, f) {
+                drawSurface(tex, inner, cell, tm)
+                for (sp in Board.spaces) {
+                    val ps = state.properties[sp.index]
+                    val ownerColor = ps?.ownerId?.let { TokenColors[state.players[it].tokenId % TokenColors.size] }
+                    val flash = if (sp.index in anim.flashTiles) anim.flashT else -1f
+                    drawSpace(sp, cell, tm, currency, ownerColor, ps, flash)
+                }
+                drawBoardTokens(state, anim, cell)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- frame and surface
+
+private fun DrawScope.drawFrame(tex: BoardTextures, side: Float, f: Float) {
+    val full = IntSize(side.toInt(), side.toInt())
+    val outer = Path().apply { addRoundRect(RoundRect(0f, 0f, side, side, CornerRadius(f * 1.1f))) }
+    clipPath(outer) {
+        drawImage(tex.woodAcross, dstSize = full)
+        clipRect(0f, 0f, f, side) { drawImage(tex.woodDown, dstSize = full) }
+        clipRect(side - f, 0f, side, side) { drawImage(tex.woodDown, dstSize = full) }
+        val dark = Color.Black.copy(alpha = 0.4f)
+        drawLine(dark, Offset(0f, 0f), Offset(f, f), strokeWidth = 2f)
+        drawLine(dark, Offset(side, 0f), Offset(side - f, f), strokeWidth = 2f)
+        drawLine(dark, Offset(0f, side), Offset(f, side - f), strokeWidth = 2f)
+        drawLine(dark, Offset(side, side), Offset(side - f, side - f), strokeWidth = 2f)
         drawRect(
-            Brush.verticalGradient(listOf(Color(0xFF241552), Color(0xFF0E0824))),
+            Brush.linearGradient(
+                listOf(Color.White.copy(alpha = 0.18f), Color.Transparent, Color.Black.copy(alpha = 0.18f)),
+                start = Offset.Zero,
+                end = Offset(side, side),
+            ),
             Offset.Zero,
             Size(side, side),
         )
-        val inner = side - 2 * cell
-        drawRect(
-            Brush.radialGradient(
-                listOf(Color(0xFF2A1A66), Color(0xFF0B0720)),
-                center = Offset(side / 2f, side / 2f),
-                radius = side * 0.5f,
-            ),
-            Offset(cell, cell),
-            Size(inner, inner),
+    }
+    // polished rim, dark outer edge, brass pinstripe, and the shadow where the board sinks in
+    drawRoundRect(Color(0xFFFFD9A0).copy(alpha = 0.55f), Offset(1.5f, 1.5f), Size(side - 3f, side - 3f), CornerRadius(f * 1.1f), style = Stroke(2.5f))
+    drawRoundRect(Color.Black.copy(alpha = 0.65f), Offset.Zero, Size(side, side), CornerRadius(f * 1.1f), style = Stroke(2f))
+    drawRect(FP.Gold.copy(alpha = 0.75f), Offset(f * 0.5f, f * 0.5f), Size(side - f, side - f), style = Stroke(f * 0.05f))
+    drawRect(Color.Black.copy(alpha = 0.55f), Offset(f - 3f, f - 3f), Size(side - 2f * f + 6f, side - 2f * f + 6f), style = Stroke(6f))
+}
+
+private fun DrawScope.drawSurface(tex: BoardTextures, inner: Float, cell: Float, tm: TextMeasurer) {
+    val dst = IntSize(inner.toInt(), inner.toInt())
+    drawImage(tex.leather, dstSize = dst)
+
+    // the sunken tray: a walnut rim around a darker leather floor
+    val rim = cell * 0.24f
+    val t0 = cell
+    val t1 = inner - cell
+    clipRect(t0, t0, t1, t1) { drawImage(tex.woodAcross, dstSize = dst) }
+    val fl = t0 + rim
+    val fr = t1 - rim
+    clipRect(fl, fl, fr, fr) { drawImage(tex.tray, dstSize = dst) }
+    val fw = fr - fl
+    drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent), fl, fl + cell * 0.55f), Offset(fl, fl), Size(fw, cell * 0.55f))
+    drawRect(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent), fl, fl + cell * 0.55f), Offset(fl, fl), Size(cell * 0.55f, fw))
+    drawRect(Color(0xFFFFD9A0).copy(alpha = 0.35f), Offset(fl, fl), Size(fw, fw), style = Stroke(1.2f))
+    drawRect(Color.Black.copy(alpha = 0.6f), Offset(t0, t0), Size(t1 - t0, t1 - t0), style = Stroke(2f))
+
+    drawTrayArt(tm, cell)
+}
+
+/** The embossed diagonal title and the two card boxes that sit in the tray. */
+private fun DrawScope.drawTrayArt(tm: TextMeasurer, cell: Float) {
+    val tray = 9f * cell
+    val tc = Offset(cell + tray * 0.56f, cell + tray * 0.42f)
+
+    rotate(-45f, pivot = tc) {
+        val big = tm.measure("SUPREMACY", TextStyle(fontFamily = Serif, fontWeight = FontWeight.Black, fontSize = (cell * 0.98f).toSp(), letterSpacing = (cell * 0.05f).toSp()))
+        val small = tm.measure("ROAD TO", TextStyle(fontFamily = Serif, fontWeight = FontWeight.Bold, fontSize = (cell * 0.42f).toSp(), letterSpacing = (cell * 0.24f).toSp()))
+        val sub = tm.measure("Build your empire. Claim the crown.", TextStyle(fontFamily = Serif, fontSize = (cell * 0.24f).toSp(), letterSpacing = (cell * 0.03f).toSp()))
+        val w = big.size.width.toFloat()
+        val total = (small.size.height + big.size.height + sub.size.height).toFloat()
+        val top = tc.y - total / 2f
+        drawRoundRect(
+            FP.Gold.copy(alpha = 0.75f),
+            Offset(tc.x - w / 2f - cell * 0.4f, top - cell * 0.14f),
+            Size(w + cell * 0.8f, total + cell * 0.28f),
+            CornerRadius(cell * 0.12f),
+            style = Stroke(cell * 0.04f),
         )
-        drawRect(FP.Gold.copy(alpha = 0.5f), Offset(cell, cell), Size(inner, inner), style = Stroke(2f))
-
-        drawPile(tm, cell * 1.5f, side - cell * 3.4f, cell * 2.6f, cell * 1.7f, true, cell, -8f)
-        drawPile(tm, side - cell * 1.5f - cell * 2.6f, side - cell * 3.4f, cell * 2.6f, cell * 1.7f, false, cell, 8f)
-
-        for (sp in Board.spaces) {
-            val ps = state.properties[sp.index]
-            val ownerColor = ps?.ownerId?.let { TokenColors[state.players[it].tokenId % TokenColors.size] }
-            val flash = if (sp.index in anim.flashTiles) anim.flashT else -1f
-            drawSpace(sp, cell, tm, currency, ownerColor, ps, flash)
+        fun emboss(r: TextLayoutResult, y: Float) {
+            val x = tc.x - r.size.width / 2f
+            drawText(r, Color.Black.copy(alpha = 0.6f), Offset(x + cell * 0.03f, y + cell * 0.035f))
+            drawText(r, foil(y, y + r.size.height), Offset(x, y))
         }
-        drawBoardTokens(state, anim, cell)
+        emboss(small, top)
+        emboss(big, top + small.size.height)
+        emboss(sub, top + small.size.height + big.size.height)
+    }
+
+    drawCardBox(tm, Offset(cell + tray * 0.25f, cell + tray * 0.25f), cell, -32f, "COMMUNITY", "CHEST")
+    drawCardBox(tm, Offset(cell + tray * 0.77f, cell + tray * 0.75f), cell, -32f, "CHANCE", null)
+}
+
+private fun DrawScope.drawCardBox(tm: TextMeasurer, c: Offset, cell: Float, angle: Float, l1: String, l2: String?) {
+    val w = cell * 3.1f
+    val h = cell * 1.95f
+    val tl = Offset(c.x - w / 2f, c.y - h / 2f)
+    val r = CornerRadius(cell * 0.12f)
+    rotate(angle, pivot = c) {
+        drawRoundRect(Color.Black.copy(alpha = 0.5f), tl + Offset(cell * 0.12f, cell * 0.18f), Size(w, h), r)
+        drawRoundRect(Color(0xFF1D0E07), tl + Offset(0f, cell * 0.09f), Size(w, h), r)
+        drawRoundRect(
+            Brush.linearGradient(listOf(Color(0xFF6A3A22), Color(0xFF2E170C)), start = tl, end = tl + Offset(w, h)),
+            tl, Size(w, h), r,
+        )
+        drawRoundRect(FP.Gold.copy(alpha = 0.9f), tl + Offset(cell * 0.1f, cell * 0.1f), Size(w - cell * 0.2f, h - cell * 0.2f), CornerRadius(cell * 0.08f), style = Stroke(cell * 0.032f))
+        drawRoundRect(FP.Gold.copy(alpha = 0.5f), tl + Offset(cell * 0.18f, cell * 0.18f), Size(w - cell * 0.36f, h - cell * 0.36f), CornerRadius(cell * 0.06f), style = Stroke(cell * 0.014f))
+        val st = TextStyle(fontFamily = Serif, fontWeight = FontWeight.Black, fontSize = (cell * 0.30f).toSp(), letterSpacing = (cell * 0.05f).toSp())
+        val r1 = tm.measure(l1, st)
+        val r2 = if (l2 != null) tm.measure(l2, st) else null
+        val total = (r1.size.height + (r2?.size?.height ?: 0)).toFloat()
+        var y = c.y - total / 2f
+        drawText(r1, foil(y, y + r1.size.height), Offset(c.x - r1.size.width / 2f, y))
+        y += r1.size.height
+        if (r2 != null) drawText(r2, foil(y, y + r2.size.height), Offset(c.x - r2.size.width / 2f, y))
     }
 }
 
@@ -125,12 +241,13 @@ private fun DrawScope.drawBoardTokens(state: GameState, anim: BoardAnim, cell: F
             c = Offset(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t) + slot
             if (anim.hopArc) lift = sin(t * PI.toFloat()) * cell * 0.5f
         }
-        drawToken(p.tokenId, c, cell * 0.66f, TokenColors[p.tokenId % TokenColors.size], lift)
+        drawToken(p.tokenId, c, cell * 0.70f, TokenColors[p.tokenId % TokenColors.size], lift)
     }
 }
 
 // ---------------------------------------------------------------- text helpers
 
+/** Gold-foil text with a soft emboss shadow. Returns the height used. */
 private fun DrawScope.label(
     tm: TextMeasurer,
     text: String,
@@ -147,13 +264,23 @@ private fun DrawScope.label(
         maxLines = maxLines,
         constraints = Constraints(maxWidth = w.toInt().coerceAtLeast(1)),
     )
-    drawText(r, topLeft = Offset(x + (w - r.size.width) / 2f, y))
+    val tx = x + (w - r.size.width) / 2f
+    drawText(r, Color.Black.copy(alpha = 0.45f), Offset(tx + 1f, y + 1f))
+    drawText(r, foil(y, y + r.size.height), Offset(tx, y))
     return r.size.height.toFloat()
 }
 
-private fun DrawScope.centerText(tm: TextMeasurer, text: String, style: TextStyle, c: Offset) {
+private fun DrawScope.centerText(tm: TextMeasurer, text: String, style: TextStyle, c: Offset, color: Color) {
     val r = tm.measure(text, style)
-    drawText(r, topLeft = Offset(c.x - r.size.width / 2f, c.y - r.size.height / 2f))
+    drawText(r, color, Offset(c.x - r.size.width / 2f, c.y - r.size.height / 2f))
+}
+
+private fun DrawScope.centerFoil(tm: TextMeasurer, text: String, style: TextStyle, c: Offset) {
+    val r = tm.measure(text, style)
+    val x = c.x - r.size.width / 2f
+    val y = c.y - r.size.height / 2f
+    drawText(r, Color.Black.copy(alpha = 0.45f), Offset(x + 1f, y + 1f))
+    drawText(r, foil(y, y + r.size.height), Offset(x, y))
 }
 
 private fun shortName(n: String): String = n
@@ -166,6 +293,13 @@ private fun shortName(n: String): String = n
     .replace(" Rail", "")
 
 // ---------------------------------------------------------------- tiles
+
+private fun DrawScope.drawEnamelBar(color: Color, x: Float, y: Float, w: Float, h: Float) {
+    drawRect(color, Offset(x, y), Size(w, h))
+    drawRect(Color.White.copy(alpha = 0.26f), Offset(x, y), Size(w, h * 0.38f))
+    drawRect(Color.Black.copy(alpha = 0.22f), Offset(x, y + h * 0.78f), Size(w, h * 0.22f))
+    drawRect(Color.Black.copy(alpha = 0.6f), Offset(x, y), Size(w, h), style = Stroke(1.2f))
+}
 
 private fun DrawScope.drawSpace(
     sp: Space,
@@ -181,32 +315,21 @@ private fun DrawScope.drawSpace(
     val y = cy * cell
     val fs = (cell * 0.17f).toSp()
     val nameStyle = TextStyle(
-        fontSize = fs, lineHeight = (cell * 0.19f).toSp(), fontWeight = FontWeight.SemiBold,
-        color = TileText, textAlign = TextAlign.Center,
+        fontFamily = Serif, fontSize = fs, lineHeight = (cell * 0.19f).toSp(),
+        fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
     )
     val priceStyle = TextStyle(
-        fontSize = fs, fontWeight = FontWeight.Bold, color = FP.Gold, textAlign = TextAlign.Center,
+        fontFamily = Serif, fontSize = fs, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
     )
 
-    if (sp is Corner) {
-        drawRect(
-            Brush.linearGradient(
-                listOf(Color(0xFF4A3590), Color(0xFF1C1338)),
-                start = Offset(x, y),
-                end = Offset(x + cell, y + cell),
-            ),
-            Offset(x, y),
-            Size(cell, cell),
-        )
-    } else {
-        drawRect(TileBg, Offset(x, y), Size(cell, cell))
-    }
-    drawRect(FP.Gold.copy(alpha = 0.35f), Offset(x, y), Size(cell, cell), style = Stroke(1.2f))
+    // gold-foil rule around every tile
+    drawRect(FP.GoldDark.copy(alpha = 0.95f), Offset(x, y), Size(cell, cell), style = Stroke(1.4f))
+    drawRect(FP.GoldLight.copy(alpha = 0.25f), Offset(x + 1.4f, y + 1.4f), Size(cell - 2.8f, cell - 2.8f), style = Stroke(1f))
 
     val pad = cell * 0.05f
     when (sp) {
         is Street -> {
-            val t = cell * 0.24f
+            val t = cell * 0.26f
             val band: List<Float>
             var ry = y
             var rh = cell
@@ -218,7 +341,7 @@ private fun DrawScope.drawSpace(
                 in 21..29 -> { band = listOf(x, y + cell - t, cell, t); rh = cell - t }
                 else -> { band = listOf(x, y, t, cell); rx = x + t; rw = cell - t }
             }
-            drawRect(GroupColors.getValue(sp.group), Offset(band[0], band[1]), Size(band[2], band[3]))
+            drawEnamelBar(GroupColors.getValue(sp.group), band[0], band[1], band[2], band[3])
             drawBuildings(ps?.houses ?: 0, band[0], band[1], band[2], band[3])
             label(tm, shortName(sp.name), nameStyle, rx + pad, ry + rh * 0.08f, rw - 2 * pad, 3)
             label(tm, currency.formatCompact(sp.price), priceStyle, rx + pad, ry + rh * 0.70f, rw - 2 * pad, 1)
@@ -257,18 +380,19 @@ private fun DrawScope.drawSpace(
     if (ownerColor != null) {
         drawRect(
             ownerColor,
-            Offset(x + cell * 0.03f, y + cell * 0.03f),
-            Size(cell * 0.94f, cell * 0.94f),
-            style = Stroke(cell * 0.055f),
+            Offset(x + cell * 0.04f, y + cell * 0.04f),
+            Size(cell * 0.92f, cell * 0.92f),
+            style = Stroke(cell * 0.05f),
         )
+        drawRect(Color.White.copy(alpha = 0.25f), Offset(x + cell * 0.07f, y + cell * 0.07f), Size(cell * 0.86f, cell * 0.86f), style = Stroke(cell * 0.012f))
     }
     if (ps != null && ps.mortgaged) {
-        drawRect(Color(0xFF0B0720).copy(alpha = 0.68f), Offset(x, y), Size(cell, cell))
+        drawRect(Color(0xFF1A0E06).copy(alpha = 0.72f), Offset(x, y), Size(cell, cell))
         clipRect(x, y, x + cell, y + cell) {
             var k = -cell
             while (k < cell) {
                 drawLine(
-                    FP.Red.copy(alpha = 0.55f),
+                    FP.Red.copy(alpha = 0.6f),
                     Offset(x + k, y + cell),
                     Offset(x + k + cell, y),
                     strokeWidth = cell * 0.05f,
@@ -276,10 +400,10 @@ private fun DrawScope.drawSpace(
                 k += cell * 0.25f
             }
         }
-        centerText(
+        centerFoil(
             tm,
             "M",
-            TextStyle(fontSize = (cell * 0.45f).toSp(), fontWeight = FontWeight.Black, color = Color.White),
+            TextStyle(fontFamily = Serif, fontSize = (cell * 0.45f).toSp(), fontWeight = FontWeight.Black),
             Offset(x + cell / 2f, y + cell / 2f),
         )
     }
@@ -294,27 +418,129 @@ private fun DrawScope.drawSpace(
     }
 }
 
-// ---------------------------------------------------------------- houses and hotels
+private fun DrawScope.drawCorner(kind: CornerKind, x: Float, y: Float, cell: Float, tm: TextMeasurer) {
+    val c = Offset(x + cell / 2f, y + cell * 0.36f)
+    val big = TextStyle(fontFamily = Serif, fontSize = (cell * 0.26f).toSp(), fontWeight = FontWeight.Black, textAlign = TextAlign.Center)
+    val s = cell * 0.5f
+    val gold = foil(c.y - s, c.y + s)
+    when (kind) {
+        CornerKind.GO -> {
+            val p = Path().apply {
+                moveTo(c.x + s * 0.4f, c.y - s * 0.15f)
+                lineTo(c.x - s * 0.05f, c.y - s * 0.15f)
+                lineTo(c.x - s * 0.05f, c.y - s * 0.4f)
+                lineTo(c.x - s * 0.5f, c.y)
+                lineTo(c.x - s * 0.05f, c.y + s * 0.4f)
+                lineTo(c.x - s * 0.05f, c.y + s * 0.15f)
+                lineTo(c.x + s * 0.4f, c.y + s * 0.15f)
+                close()
+            }
+            drawPath(p, gold)
+            drawPath(p, FP.GoldDark, style = Stroke(cell * 0.015f))
+            label(tm, "GO", big, x, y + cell * 0.62f, cell, 1)
+        }
+        CornerKind.JAIL -> {
+            drawRect(Color(0xFF2A170A), Offset(c.x - s / 2f, c.y - s / 2f), Size(s, s))
+            for (i in 0..3) {
+                val bx = c.x - s / 2f + s * (i + 0.5f) / 4f
+                drawLine(gold, Offset(bx, c.y - s / 2f), Offset(bx, c.y + s / 2f), strokeWidth = cell * 0.035f)
+            }
+            drawRect(gold, Offset(c.x - s / 2f, c.y - s / 2f), Size(s, s), style = Stroke(cell * 0.04f))
+            label(tm, "JAIL", big, x, y + cell * 0.66f, cell, 1)
+        }
+        CornerKind.FREE_PARKING -> {
+            drawCircle(gold, cell * 0.24f, c, style = Stroke(cell * 0.04f))
+            centerFoil(tm, "P", TextStyle(fontFamily = Serif, fontSize = (cell * 0.30f).toSp(), fontWeight = FontWeight.Black), c)
+            label(tm, "FREE", big, x, y + cell * 0.62f, cell, 1)
+        }
+        CornerKind.GO_TO_JAIL -> {
+            drawCircle(gold, cell * 0.24f, c, style = Stroke(cell * 0.04f))
+            centerFoil(tm, "!", TextStyle(fontFamily = Serif, fontSize = (cell * 0.34f).toSp(), fontWeight = FontWeight.Black), c)
+            label(tm, "TO JAIL", big, x, y + cell * 0.62f, cell, 1)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- little icons (all gold foil)
+
+private fun DrawScope.drawTrain(c: Offset, s: Float) {
+    val g = foil(c.y - s * 0.4f, c.y + s * 0.4f)
+    drawRoundRect(g, Offset(c.x - s * 0.5f, c.y - s * 0.4f), Size(s, s * 0.7f), CornerRadius(s * 0.15f))
+    drawRect(LeatherInk, Offset(c.x - s * 0.34f, c.y - s * 0.28f), Size(s * 0.68f, s * 0.26f))
+    drawCircle(LeatherInk, s * 0.1f, Offset(c.x - s * 0.25f, c.y + s * 0.36f))
+    drawCircle(LeatherInk, s * 0.1f, Offset(c.x + s * 0.25f, c.y + s * 0.36f))
+    drawCircle(FP.Gold, s * 0.05f, Offset(c.x - s * 0.25f, c.y + s * 0.36f))
+    drawCircle(FP.Gold, s * 0.05f, Offset(c.x + s * 0.25f, c.y + s * 0.36f))
+}
+
+private fun DrawScope.drawBolt(c: Offset, s: Float) {
+    val p = Path().apply {
+        moveTo(c.x + s * 0.12f, c.y - s * 0.55f)
+        lineTo(c.x - s * 0.28f, c.y + s * 0.05f)
+        lineTo(c.x - s * 0.02f, c.y + s * 0.05f)
+        lineTo(c.x - s * 0.12f, c.y + s * 0.55f)
+        lineTo(c.x + s * 0.30f, c.y - s * 0.12f)
+        lineTo(c.x + s * 0.04f, c.y - s * 0.12f)
+        close()
+    }
+    drawPath(p, foil(c.y - s * 0.55f, c.y + s * 0.55f))
+    drawPath(p, FP.GoldDark, style = Stroke(s * 0.04f))
+}
+
+private fun DrawScope.drawDrop(c: Offset, s: Float) {
+    val g = foil(c.y - s * 0.55f, c.y + s * 0.5f)
+    drawCircle(g, s * 0.32f, Offset(c.x, c.y + s * 0.16f))
+    val p = Path().apply {
+        moveTo(c.x, c.y - s * 0.55f)
+        lineTo(c.x - s * 0.30f, c.y + s * 0.08f)
+        lineTo(c.x + s * 0.30f, c.y + s * 0.08f)
+        close()
+    }
+    drawPath(p, g)
+}
+
+private fun DrawScope.drawCoin(tm: TextMeasurer, c: Offset, s: Float, symbol: String) {
+    drawCircle(foil(c.y - s * 0.5f, c.y + s * 0.5f), s * 0.5f, c)
+    drawCircle(FP.GoldDark, s * 0.5f, c, style = Stroke(s * 0.06f))
+    centerText(tm, symbol, TextStyle(fontFamily = Serif, fontSize = (s * 0.7f).toSp(), fontWeight = FontWeight.Black), c, Color(0xFF3A2500))
+}
+
+private fun DrawScope.drawChanceBadge(tm: TextMeasurer, c: Offset, s: Float) {
+    drawCircle(foil(c.y - s * 0.5f, c.y + s * 0.5f), s * 0.5f, c, style = Stroke(s * 0.07f))
+    centerFoil(tm, "?", TextStyle(fontFamily = Serif, fontSize = (s * 0.8f).toSp(), fontWeight = FontWeight.Black), c)
+}
+
+private fun DrawScope.drawChest(c: Offset, s: Float) {
+    drawRoundRect(FP.GoldDark, Offset(c.x - s * 0.5f, c.y - s * 0.02f), Size(s, s * 0.46f), CornerRadius(s * 0.06f))
+    drawRoundRect(foil(c.y - s * 0.4f, c.y), Offset(c.x - s * 0.5f, c.y - s * 0.40f), Size(s, s * 0.40f), CornerRadius(s * 0.18f))
+    drawRect(Color(0xFF3A2500).copy(alpha = 0.6f), Offset(c.x - s * 0.5f, c.y - s * 0.06f), Size(s, s * 0.06f))
+    drawCircle(Color(0xFF3A2500), s * 0.07f, Offset(c.x, c.y + s * 0.02f))
+}
+
+// ---------------------------------------------------------------- brass houses and hotels
 
 internal fun DrawScope.drawHouse(c: Offset, s: Float) {
     val roof = Path().apply {
         moveTo(c.x - s * 0.58f, c.y - s * 0.02f)
-        lineTo(c.x, c.y - s * 0.52f)
+        lineTo(c.x, c.y - s * 0.55f)
         lineTo(c.x + s * 0.58f, c.y - s * 0.02f)
         close()
     }
-    drawRect(Color(0xFF3DDC84), Offset(c.x - s * 0.42f, c.y - s * 0.02f), Size(s * 0.84f, s * 0.52f))
-    drawRect(Color(0xFF14102B), Offset(c.x - s * 0.08f, c.y + s * 0.22f), Size(s * 0.16f, s * 0.28f))
-    drawPath(roof, Color(0xFF1B7F4B))
-    drawPath(roof, Color.White.copy(alpha = 0.8f), style = Stroke(s * 0.05f))
+    val body = Offset(c.x - s * 0.42f, c.y - s * 0.02f)
+    drawRect(foil(c.y - s * 0.02f, c.y + s * 0.5f), body, Size(s * 0.84f, s * 0.52f))
+    drawRect(Color(0xFF3A2500).copy(alpha = 0.85f), Offset(c.x - s * 0.08f, c.y + s * 0.2f), Size(s * 0.16f, s * 0.30f))
+    drawPath(roof, foil(c.y - s * 0.55f, c.y))
+    drawPath(roof, FP.GoldDark, style = Stroke(s * 0.06f))
+    drawRect(Color.Black.copy(alpha = 0.5f), body, Size(s * 0.84f, s * 0.52f), style = Stroke(s * 0.04f))
 }
 
 internal fun DrawScope.drawHotel(c: Offset, s: Float) {
-    drawRoundRect(FP.Red, Offset(c.x - s * 0.62f, c.y - s * 0.42f), Size(s * 1.24f, s * 0.84f), CornerRadius(s * 0.12f))
-    drawRoundRect(Color.White.copy(alpha = 0.85f), Offset(c.x - s * 0.62f, c.y - s * 0.42f), Size(s * 1.24f, s * 0.84f), CornerRadius(s * 0.12f), style = Stroke(s * 0.06f))
+    val tl = Offset(c.x - s * 0.62f, c.y - s * 0.42f)
+    drawRoundRect(foil(c.y - s * 0.42f, c.y + s * 0.42f), tl, Size(s * 1.24f, s * 0.84f), CornerRadius(s * 0.12f))
+    drawRoundRect(FP.Red, tl, Size(s * 1.24f, s * 0.26f), CornerRadius(s * 0.12f))
+    drawRoundRect(FP.GoldDark, tl, Size(s * 1.24f, s * 0.84f), CornerRadius(s * 0.12f), style = Stroke(s * 0.06f))
     for (i in 0..2) {
-        drawRect(FP.GoldLight, Offset(c.x - s * 0.44f + i * s * 0.32f, c.y - s * 0.24f), Size(s * 0.18f, s * 0.2f))
-        drawRect(FP.GoldLight, Offset(c.x - s * 0.44f + i * s * 0.32f, c.y + s * 0.06f), Size(s * 0.18f, s * 0.2f))
+        drawRect(Color(0xFF3A2500), Offset(c.x - s * 0.44f + i * s * 0.32f, c.y - s * 0.08f), Size(s * 0.18f, s * 0.26f))
     }
 }
 
@@ -332,142 +558,5 @@ private fun DrawScope.drawBuildings(n: Int, bx: Float, by: Float, bw: Float, bh:
         val t = (i + 0.5f) / 4f
         val c = if (horizontal) Offset(bx + long * t, by + bh / 2f) else Offset(bx + bw / 2f, by + long * t)
         drawHouse(c, s)
-    }
-}
-
-private fun DrawScope.drawCorner(kind: CornerKind, x: Float, y: Float, cell: Float, tm: TextMeasurer) {
-    val c = Offset(x + cell / 2f, y + cell * 0.36f)
-    val big = TextStyle(fontSize = (cell * 0.26f).toSp(), fontWeight = FontWeight.Black, color = FP.GoldLight, textAlign = TextAlign.Center)
-    when (kind) {
-        CornerKind.GO -> {
-            val s = cell * 0.5f
-            val p = Path().apply {
-                moveTo(c.x + s * 0.4f, c.y - s * 0.15f)
-                lineTo(c.x - s * 0.05f, c.y - s * 0.15f)
-                lineTo(c.x - s * 0.05f, c.y - s * 0.4f)
-                lineTo(c.x - s * 0.5f, c.y)
-                lineTo(c.x - s * 0.05f, c.y + s * 0.4f)
-                lineTo(c.x - s * 0.05f, c.y + s * 0.15f)
-                lineTo(c.x + s * 0.4f, c.y + s * 0.15f)
-                close()
-            }
-            drawPath(p, FP.Red)
-            label(tm, "GO", big, x, y + cell * 0.62f, cell, 1)
-        }
-        CornerKind.JAIL -> {
-            val s = cell * 0.5f
-            drawRect(Color(0xFF0B0720), Offset(c.x - s / 2f, c.y - s / 2f), Size(s, s))
-            for (i in 0..3) {
-                val bx = c.x - s / 2f + s * (i + 0.5f) / 4f
-                drawLine(FP.Violet, Offset(bx, c.y - s / 2f), Offset(bx, c.y + s / 2f), strokeWidth = cell * 0.035f)
-            }
-            drawRect(FP.Violet, Offset(c.x - s / 2f, c.y - s / 2f), Size(s, s), style = Stroke(cell * 0.04f))
-            label(tm, "JAIL", big, x, y + cell * 0.66f, cell, 1)
-        }
-        CornerKind.FREE_PARKING -> {
-            drawCircle(FP.Purple, cell * 0.24f, c)
-            centerText(tm, "P", TextStyle(fontSize = (cell * 0.30f).toSp(), fontWeight = FontWeight.Black, color = Color.White), c)
-            label(tm, "FREE", big, x, y + cell * 0.62f, cell, 1)
-        }
-        CornerKind.GO_TO_JAIL -> {
-            drawCircle(FP.Red, cell * 0.22f, c)
-            drawCircle(Color(0xFFFFB4BA), cell * 0.11f, c)
-            label(tm, "TO JAIL", big, x, y + cell * 0.62f, cell, 1)
-        }
-    }
-}
-
-// ---------------------------------------------------------------- little icons
-
-private fun DrawScope.drawTrain(c: Offset, s: Float) {
-    drawRoundRect(FP.Gold, Offset(c.x - s * 0.5f, c.y - s * 0.4f), Size(s, s * 0.7f), CornerRadius(s * 0.15f))
-    drawRect(TileBg, Offset(c.x - s * 0.34f, c.y - s * 0.28f), Size(s * 0.68f, s * 0.26f))
-    drawCircle(TileBg, s * 0.1f, Offset(c.x - s * 0.25f, c.y + s * 0.36f))
-    drawCircle(TileBg, s * 0.1f, Offset(c.x + s * 0.25f, c.y + s * 0.36f))
-    drawCircle(FP.Gold, s * 0.05f, Offset(c.x - s * 0.25f, c.y + s * 0.36f))
-    drawCircle(FP.Gold, s * 0.05f, Offset(c.x + s * 0.25f, c.y + s * 0.36f))
-}
-
-private fun DrawScope.drawBolt(c: Offset, s: Float) {
-    val p = Path().apply {
-        moveTo(c.x + s * 0.12f, c.y - s * 0.55f)
-        lineTo(c.x - s * 0.28f, c.y + s * 0.05f)
-        lineTo(c.x - s * 0.02f, c.y + s * 0.05f)
-        lineTo(c.x - s * 0.12f, c.y + s * 0.55f)
-        lineTo(c.x + s * 0.30f, c.y - s * 0.12f)
-        lineTo(c.x + s * 0.04f, c.y - s * 0.12f)
-        close()
-    }
-    drawPath(p, FP.GoldLight)
-}
-
-private fun DrawScope.drawDrop(c: Offset, s: Float) {
-    val water = Color(0xFF5BC8FF)
-    drawCircle(water, s * 0.32f, Offset(c.x, c.y + s * 0.16f))
-    val p = Path().apply {
-        moveTo(c.x, c.y - s * 0.55f)
-        lineTo(c.x - s * 0.30f, c.y + s * 0.08f)
-        lineTo(c.x + s * 0.30f, c.y + s * 0.08f)
-        close()
-    }
-    drawPath(p, water)
-}
-
-private fun DrawScope.drawCoin(tm: TextMeasurer, c: Offset, s: Float, symbol: String) {
-    drawCircle(FP.Gold, s * 0.5f, c)
-    drawCircle(FP.GoldDark, s * 0.5f, c, style = Stroke(s * 0.06f))
-    centerText(tm, symbol, TextStyle(fontSize = (s * 0.7f).toSp(), fontWeight = FontWeight.Black, color = Color(0xFF3A2500)), c)
-}
-
-private fun DrawScope.drawChanceBadge(tm: TextMeasurer, c: Offset, s: Float) {
-    drawCircle(FP.Purple, s * 0.5f, c)
-    drawCircle(FP.Violet, s * 0.5f, c, style = Stroke(s * 0.05f))
-    centerText(tm, "?", TextStyle(fontSize = (s * 0.7f).toSp(), fontWeight = FontWeight.Black, color = FP.GoldLight), c)
-}
-
-private fun DrawScope.drawChest(c: Offset, s: Float) {
-    drawRoundRect(FP.GoldDark, Offset(c.x - s * 0.5f, c.y - s * 0.02f), Size(s, s * 0.46f), CornerRadius(s * 0.06f))
-    drawRoundRect(FP.Gold, Offset(c.x - s * 0.5f, c.y - s * 0.40f), Size(s, s * 0.40f), CornerRadius(s * 0.18f))
-    drawRect(FP.GoldDark, Offset(c.x - s * 0.5f, c.y - s * 0.06f), Size(s, s * 0.06f))
-    drawCircle(Color(0xFF3A2500), s * 0.07f, Offset(c.x, c.y + s * 0.02f))
-}
-
-// ---------------------------------------------------------------- card piles in the centre
-
-private fun DrawScope.drawPile(
-    tm: TextMeasurer,
-    x: Float,
-    y: Float,
-    w: Float,
-    h: Float,
-    chance: Boolean,
-    cell: Float,
-    angle: Float,
-) {
-    rotate(angle, pivot = Offset(x + w / 2f, y + h / 2f)) {
-        for (i in 3 downTo 0) {
-            val o = i * cell * 0.05f
-            val brush = if (chance) {
-                Brush.verticalGradient(listOf(Color(0xFF8C5BEA), Color(0xFF4B1FA8)), y - o, y - o + h)
-            } else {
-                Brush.verticalGradient(listOf(FP.GoldLight, FP.GoldDark), y - o, y - o + h)
-            }
-            drawRoundRect(Color.Black.copy(alpha = 0.5f), Offset(x + o, y - o + 2f), Size(w, h), CornerRadius(cell * 0.14f))
-            drawRoundRect(brush, Offset(x + o, y - o), Size(w, h), CornerRadius(cell * 0.14f))
-            drawRoundRect(Color.White.copy(alpha = 0.35f), Offset(x + o, y - o), Size(w, h), CornerRadius(cell * 0.14f), style = Stroke(1.5f))
-        }
-        val c = Offset(x + w / 2f, y + h * 0.40f)
-        if (chance) {
-            centerText(tm, "?", TextStyle(fontSize = (cell * 0.8f).toSp(), fontWeight = FontWeight.Black, color = FP.GoldLight), c)
-        } else {
-            drawChest(c, cell * 0.9f)
-        }
-        val t = TextStyle(
-            fontSize = (cell * 0.2f).toSp(),
-            fontWeight = FontWeight.Black,
-            color = if (chance) Color.White else Color(0xFF3A2500),
-            letterSpacing = (cell * 0.02f).toSp(),
-        )
-        centerText(tm, if (chance) "CHANCE" else "COMMUNITY", t, Offset(x + w / 2f, y + h * 0.84f))
     }
 }

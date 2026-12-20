@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.lerp
 import kotlin.math.PI
 import kotlin.math.cos
@@ -15,6 +16,18 @@ import kotlin.math.sin
 const val TOKEN_KINDS = 8
 
 val TokenNames = listOf("Crown", "Tower", "Car", "Top hat", "Gem", "House", "Coin", "Star")
+
+/** The metal each piece is cast in. Players are told apart by the enamel disc under the piece. */
+val TokenMetals = listOf(
+    Color(0xFFE6BC4C), // crown: gold
+    Color(0xFFC9CFD8), // tower: silver
+    Color(0xFFC38A52), // car: bronze
+    Color(0xFF9AA2AE), // top hat: pewter
+    Color(0xFF9ED2E6), // gem: crystal
+    Color(0xFFC4733E), // house: copper
+    Color(0xFFF0CB5A), // coin: bright gold
+    Color(0xFFE6E9EE), // star: platinum
+)
 
 val TokenColors = listOf(
     Color(0xFFE0B040), // gold
@@ -28,28 +41,43 @@ val TokenColors = listOf(
 )
 
 /**
- * Draws a game token. center is where the token stands on the tile, s is its size,
- * lift raises it above the tile (used for the hop) while its shadow stays on the tile.
+ * Draws a cast-metal game piece standing on an enamel disc in the player's colour.
+ * `center` is where it stands on the tile, `s` its size, `lift` raises it for the hop
+ * (the shadow and disc stay on the tile).
  */
-fun DrawScope.drawToken(kind: Int, center: Offset, s: Float, color: Color, lift: Float = 0f) {
+fun DrawScope.drawToken(kind: Int, center: Offset, s: Float, player: Color, lift: Float = 0f) {
+    val k = ((kind % TOKEN_KINDS) + TOKEN_KINDS) % TOKEN_KINDS
+    val color = TokenMetals[k]
     val cx = center.x
-    val cy = center.y - lift
-    val light = lerp(color, Color.White, 0.5f)
-    val dark = lerp(color, Color.Black, 0.55f)
-    val outline = Stroke(width = s * 0.05f)
+    val cy = center.y - lift - s * 0.06f
+    val light = lerp(color, Color.White, 0.55f)
+    val dark = lerp(color, Color.Black, 0.5f)
+    val outline = Stroke(width = s * 0.04f)
 
-    drawOval(
-        Color.Black.copy(alpha = 0.35f),
-        Offset(center.x - s * 0.38f, center.y + s * 0.30f),
-        Size(s * 0.76f, s * 0.18f),
-    )
+    drawOval(Color.Black.copy(alpha = 0.40f), Offset(center.x - s * 0.44f, center.y + s * 0.30f), Size(s * 0.88f, s * 0.24f))
+    drawOval(player, Offset(center.x - s * 0.40f, center.y + s * 0.22f), Size(s * 0.80f, s * 0.24f))
+    drawOval(FP.GoldLight, Offset(center.x - s * 0.40f, center.y + s * 0.22f), Size(s * 0.80f, s * 0.24f), style = Stroke(s * 0.03f))
 
     fun fill(p: Path) {
-        drawPath(p, Brush.verticalGradient(listOf(light, color), cy - s * 0.35f, cy + s * 0.3f))
+        drawPath(
+            p,
+            Brush.linearGradient(
+                listOf(light, color, dark, color),
+                start = Offset(cx - s * 0.4f, cy - s * 0.4f),
+                end = Offset(cx + s * 0.4f, cy + s * 0.4f),
+            ),
+        )
         drawPath(p, dark, style = outline)
+        clipPath(p) {
+            drawRect(
+                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.Transparent), cy - s * 0.4f, cy),
+                Offset(cx - s * 0.5f, cy - s * 0.45f),
+                Size(s, s * 0.5f),
+            )
+        }
     }
 
-    when (((kind % TOKEN_KINDS) + TOKEN_KINDS) % TOKEN_KINDS) {
+    when (k) {
         0 -> { // crown
             val p = Path().apply {
                 moveTo(cx - s * 0.38f, cy + s * 0.22f)

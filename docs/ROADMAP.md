@@ -15,6 +15,7 @@ App ID stays com.fountainpdl.monopoly so installs upgrade in place.
   - [x] house rules (Free Parking jackpot, double GO, no auctions) on the setup screen
   - [x] computer players propose trades; bankrupt-to-bank properties are auctioned
   - [ ] Event list for animations
+- [x] Heritage look: walnut frame and table, tooled leather board, gold-foil lettering, brass houses, cast-metal tokens, leather card boxes in a sunken tray
 - [ ] 3. Visual assets
   - [x] 8 drawn tokens (crown, tower, car, top hat, gem, house, coin, star)
   - [x] 3D dice (rotation matrices, bounce, settle)

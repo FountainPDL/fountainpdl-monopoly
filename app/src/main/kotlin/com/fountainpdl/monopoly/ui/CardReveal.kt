@@ -64,9 +64,9 @@ fun CardReveal(card: Card, who: String, currency: Currency, auto: Boolean, onDis
 }
 
 private fun deckBrush(deck: DeckType): Brush = if (deck == DeckType.CHANCE) {
-    Brush.verticalGradient(listOf(Color(0xFF8C5BEA), Color(0xFF4B1FA8)))
+    Brush.verticalGradient(listOf(Color(0xFF6B2A34), Color(0xFF3A141C)))
 } else {
-    Brush.verticalGradient(listOf(FP.GoldLight, FP.Gold, FP.GoldDark))
+    Brush.verticalGradient(listOf(Color(0xFF6A4424), Color(0xFF38220F)))
 }
 
 @Composable
@@ -85,14 +85,14 @@ private fun CardBack(deck: DeckType) {
                 if (deck == DeckType.CHANCE) "?" else "N",
                 fontSize = 64.sp,
                 fontWeight = FontWeight.Black,
-                color = if (deck == DeckType.CHANCE) FP.GoldLight else Color(0xFF3A2500),
+                color = FP.GoldLight,
             )
             Text(
                 if (deck == DeckType.CHANCE) "CHANCE" else "COMMUNITY CHEST",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Black,
                 letterSpacing = 2.sp,
-                color = if (deck == DeckType.CHANCE) Color.White else Color(0xFF3A2500),
+                color = FP.GoldLight,
             )
         }
     }
@@ -122,11 +122,11 @@ private fun CardFace(card: Card, who: String, currency: Currency, auto: Boolean)
                 fontWeight = FontWeight.Black,
                 fontSize = 14.sp,
                 letterSpacing = 2.sp,
-                color = if (chance) Color.White else Color(0xFF3A2500),
+                color = FP.GoldLight,
             )
         }
         Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(card.title, fontWeight = FontWeight.Black, fontSize = 17.sp, color = Color(0xFF2A1A66), textAlign = TextAlign.Center)
+            Text(card.title, fontWeight = FontWeight.Black, fontSize = 17.sp, color = Color(0xFF3A2410), textAlign = TextAlign.Center)
             Spacer(Modifier.height(4.dp))
             Text(text, fontSize = 13.sp, color = Color(0xFF3A3350), textAlign = TextAlign.Center, lineHeight = 17.sp)
             Spacer(Modifier.height(6.dp))

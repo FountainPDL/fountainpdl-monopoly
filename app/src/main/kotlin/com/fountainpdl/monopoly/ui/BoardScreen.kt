@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -355,17 +356,21 @@ private fun BoardArea(
                     val mid = Offset(w / 2f, w / 2f)
                     // undo the zoom and pan so the tap lands on the right tile
                     val local = (pos - mid - curOffset) / curScale + mid
-                    val cell = w / 11f
-                    val col = (local.x / cell).toInt()
-                    val row = (local.y / cell).toInt()
-                    if (local.x >= 0f && local.y >= 0f && col in 0..10 && row in 0..10) {
+                    val frame = w * BOARD_FRAME
+                    val cell = (w - 2f * frame) / 11f
+                    val lx = local.x - frame
+                    val ly = local.y - frame
+                    val col = (lx / cell).toInt()
+                    val row = (ly / cell).toInt()
+                    if (lx >= 0f && ly >= 0f && col in 0..10 && row in 0..10) {
                         val idx = (0 until Board.SIZE).firstOrNull { cellFor(it) == (col to row) }
                         if (idx != null) tapHandler(idx)
                     }
                 }
             },
     ) {
-        val cellDp = maxWidth / 11
+        val frameDp = maxWidth * BOARD_FRAME
+        val cellDp = (maxWidth - frameDp * 2f) / 11
         Box(
             Modifier
                 .fillMaxSize()
@@ -377,7 +382,7 @@ private fun BoardArea(
                 ),
         ) {
             BoardCanvas(state, anim, Modifier.fillMaxSize())
-            BoardCenter(state, anim, cellDp)
+            BoardCenter(state, anim, cellDp, frameDp)
         }
         anim.card?.let { c ->
             CardReveal(c, anim.cardWho, state.config.currency, anim.cardAuto) { anim.cardDismissed = true }
@@ -385,43 +390,45 @@ private fun BoardArea(
     }
 }
 
+/** Everything that lives on top of the tray: the dice, the status line and the Free Parking pot. */
 @Composable
-private fun BoardCenter(state: GameState, anim: BoardAnim, cell: Dp) {
+private fun BoardCenter(state: GameState, anim: BoardAnim, cell: Dp, frame: Dp) {
     val roll = anim.shownRoll ?: DiceRoll(5, 2)
+    val tray = cell * 9
     val status = when {
         state.phase == Phase.GAME_OVER -> state.log.lastOrNull() ?: ""
         anim.busy -> "Rolling..."
         else -> state.log.lastOrNull() ?: "Roll the dice to begin"
     }
-    Column(
-        Modifier.fillMaxSize().padding(cell),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text("ROAD TO", color = FP.Gold, fontWeight = FontWeight.Bold, fontSize = (cell.value * 0.40f).sp, letterSpacing = 4.sp)
-        Text("SUPREMACY", color = Color.White, fontWeight = FontWeight.Black, fontSize = (cell.value * 0.72f).sp, letterSpacing = 2.sp)
+    Box(Modifier.fillMaxSize().padding(frame + cell)) {
+        Text(
+            status,
+            color = FP.GoldLight,
+            fontFamily = Serif,
+            fontWeight = FontWeight.Bold,
+            fontSize = (cell.value * 0.34f).sp,
+            textAlign = TextAlign.End,
+            maxLines = 2,
+            lineHeight = (cell.value * 0.40f).sp,
+            modifier = Modifier.align(Alignment.TopEnd).width(tray * 0.46f).padding(top = cell * 0.3f, end = cell * 0.3f),
+        )
+        Column(
+            Modifier.align(Alignment.TopStart).offset(x = tray * 0.03f, y = tray * 0.46f),
+            verticalArrangement = Arrangement.spacedBy(cell * 0.1f),
+        ) {
+            Dice3D(roll.a, anim.diceProgress, anim.diceSeed, Modifier.size(cell * 1.95f))
+            Dice3D(roll.b, anim.diceProgress, anim.diceSeed + 5, Modifier.size(cell * 1.95f))
+        }
         if (state.freeParkingPot > 0) {
             Text(
                 "Free Parking: ${state.config.currency.formatCompact(state.freeParkingPot)}",
                 color = FP.GoldLight,
+                fontFamily = Serif,
                 fontWeight = FontWeight.Bold,
-                fontSize = (cell.value * 0.36f).sp,
+                fontSize = (cell.value * 0.34f).sp,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = cell * 0.2f),
             )
         }
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Row(horizontalArrangement = Arrangement.spacedBy(cell * 0.2f)) {
-                Dice3D(roll.a, anim.diceProgress, anim.diceSeed, Modifier.size(cell * 2.3f))
-                Dice3D(roll.b, anim.diceProgress, anim.diceSeed + 5, Modifier.size(cell * 2.3f))
-            }
-        }
-        Text(
-            status,
-            color = FP.Violet,
-            fontSize = (cell.value * 0.38f).sp,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            lineHeight = (cell.value * 0.44f).sp,
-        )
-        Spacer(Modifier.height(cell * 1.9f))
     }
 }
 
