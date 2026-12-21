@@ -24,7 +24,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * whole turn instantly, and this plays it back as dice, hops and cards.
  */
 @Stable
-class BoardAnim(initial: List<Int>) {
+class BoardAnim(initial: List<Int>, processedStart: Int = 0) {
     val shown = mutableStateListOf<Int>().also { it.addAll(initial) }
     var movingId by mutableIntStateOf(-1)
     var hopFrom by mutableIntStateOf(0)
@@ -41,13 +41,15 @@ class BoardAnim(initial: List<Int>) {
     var cardDismissed by mutableStateOf(false)
     var flashTiles by mutableStateOf<List<Int>>(emptyList())
     var flashT by mutableFloatStateOf(0f)
-    private var processedRoll = 0
+    private var processedRoll = processedStart
+
+    private fun scaled(ms: Int): Int = (ms * Settings.animScale()).toInt().coerceAtLeast(1)
 
     /** A golden ring that expands from tiles whose ownership, buildings or mortgage just changed. */
     suspend fun flash(tiles: List<Int>) {
         flashTiles = tiles
         flashT = 0f
-        animate(0f, 1f, animationSpec = tween(700, easing = LinearEasing)) { v, _ -> flashT = v }
+        animate(0f, 1f, animationSpec = tween(scaled(700), easing = LinearEasing)) { v, _ -> flashT = v }
         flashTiles = emptyList()
         flashT = 0f
     }
@@ -59,7 +61,7 @@ class BoardAnim(initial: List<Int>) {
         hopArc = arc
         hopT = 0f
         SoundFx.play(if (arc) Sfx.HOP else Sfx.JAIL)
-        animate(0f, 1f, animationSpec = tween(ms, easing = LinearEasing)) { v, _ -> hopT = v }
+        animate(0f, 1f, animationSpec = tween(scaled(ms), easing = LinearEasing)) { v, _ -> hopT = v }
         shown[id] = to
         movingId = -1
         hopT = 0f
@@ -76,8 +78,8 @@ class BoardAnim(initial: List<Int>) {
             SoundFx.play(Sfx.DICE)
             diceSeed = state.rollCounter * 7 + 3
             diceProgress = 0f
-            animate(0f, 1f, animationSpec = tween(1100, easing = LinearEasing)) { v, _ -> diceProgress = v }
-            delay(250)
+            animate(0f, 1f, animationSpec = tween(scaled(1300), easing = LinearEasing)) { v, _ -> diceProgress = v }
+            delay(scaled(250).toLong())
         }
 
         // 2. the token hops tile by tile
@@ -100,14 +102,14 @@ class BoardAnim(initial: List<Int>) {
             cardWho = state.players.getOrNull(who)?.name ?: ""
             cardAuto = who in state.players.indices && Ai.isAi(state.players[who].kind)
             cardDismissed = false
-            delay(200)
+            delay(scaled(200).toLong())
             if (cardAuto) {
                 withTimeoutOrNull(3200L) { while (!cardDismissed) delay(50) }
             } else {
                 while (!cardDismissed) delay(50)
             }
             card = null
-            delay(150)
+            delay(scaled(150).toLong())
         }
 
         // 4. cards, jail and other jumps: bring every token to where the engine put it

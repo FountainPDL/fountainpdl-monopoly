@@ -27,6 +27,9 @@ object SoundFx {
     var enabled: Boolean = true
         private set
 
+    /** 0..1, set from the settings screen. */
+    var volume: Float = 0.8f
+
     fun init(context: Context) {
         val p = context.getSharedPreferences("rts_settings", Context.MODE_PRIVATE)
         prefs = p
@@ -57,6 +60,7 @@ object SoundFx {
                 .setBufferSizeInBytes(data.size * 2)
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
+            track.setVolume(volume.coerceIn(0f, 1f))
             track.write(data, 0, data.size)
             track.play()
             handler.postDelayed({

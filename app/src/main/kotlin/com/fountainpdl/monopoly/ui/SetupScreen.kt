@@ -72,7 +72,7 @@ fun SetupScreen(onBack: () -> Unit, onStart: (GameState) -> Unit) {
             Panel(Modifier.fillMaxWidth()) {
                 SectionLabel("Mode")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Choice("Vs AI", mode == Mode.VS_AI, Modifier.weight(1f)) { mode = Mode.VS_AI }
+                    Choice("Vs computer", mode == Mode.VS_AI, Modifier.weight(1f)) { mode = Mode.VS_AI }
                     Choice("Pass and play", mode == Mode.PASS_AND_PLAY, Modifier.weight(1f)) {
                         mode = Mode.PASS_AND_PLAY
                     }

@@ -87,9 +87,9 @@ fun FountainTheme(content: @Composable () -> Unit) {
 
 fun kindLabel(k: PlayerKind): String = when (k) {
     PlayerKind.HUMAN -> "Human"
-    PlayerKind.AI_EASY -> "AI - Easy"
-    PlayerKind.AI_NORMAL -> "AI - Normal"
-    PlayerKind.AI_HARD -> "AI - Hard"
+    PlayerKind.AI_EASY -> "Computer - Easy"
+    PlayerKind.AI_NORMAL -> "Computer - Normal"
+    PlayerKind.AI_HARD -> "Computer - Hard"
     PlayerKind.REMOTE -> "Remote"
 }
 
@@ -102,7 +102,7 @@ fun FountainBackground(modifier: Modifier = Modifier, content: @Composable BoxSc
             .drawWithCache {
                 val w = size.width.toInt().coerceAtLeast(2)
                 val h = size.height.toInt().coerceAtLeast(2)
-                val tex = woodTexture(w / 2 + 1, h / 2 + 1, vertical = true, seed = 5, base = 0xFF3A2314.toInt(), planks = true)
+                val tex = TextureCache.table(w / 2 + 1, h / 2 + 1)
                 onDrawBehind {
                     drawImage(tex, dstSize = IntSize(w, h))
                     drawRect(Color.Black.copy(alpha = 0.18f))

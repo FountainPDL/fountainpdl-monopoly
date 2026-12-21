@@ -29,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -46,7 +47,10 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -75,7 +79,13 @@ private sealed interface Sheet {
 
 @Composable
 fun BoardScreen(state: GameState, onAction: (Action) -> Unit, onExit: () -> Unit) {
-    val anim = remember { BoardAnim(state.players.map { it.position }) }
+    val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
+    DisposableEffect(Settings.keepAwake) {
+        view.keepScreenOn = Settings.keepAwake
+        onDispose { view.keepScreenOn = false }
+    }
+    val anim = remember { BoardAnim(state.players.map { it.position }, state.rollCounter) }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var sheet by remember { mutableStateOf<Sheet>(Sheet.None) }
@@ -93,6 +103,10 @@ fun BoardScreen(state: GameState, onAction: (Action) -> Unit, onExit: () -> Unit
         state.players.firstOrNull { !Ai.isAi(it.kind) && !it.bankrupt }?.id ?: acting.id
     }
     val canAct = !actingIsAi && !anim.busy && state.phase != Phase.GAME_OVER
+    val act: (Action) -> Unit = { a ->
+        if (Settings.haptics && !actingIsAi) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onAction(a)
+    }
 
     // Plays dice, hops and cards whenever a new roll arrives from the engine.
     LaunchedEffect(state.rollCounter) { anim.play(state) }
@@ -142,7 +156,7 @@ fun BoardScreen(state: GameState, onAction: (Action) -> Unit, onExit: () -> Unit
     LaunchedEffect(state, anim.busy) {
         val p = state.players[state.actingId]
         if (!anim.busy && Ai.isAi(p.kind) && state.phase != Phase.GAME_OVER) {
-            delay(800)
+            delay(Settings.compDelay())
             if (!anim.busy) Ai.choose(state)?.let { onAction(it) }
         }
     }
@@ -176,7 +190,7 @@ fun BoardScreen(state: GameState, onAction: (Action) -> Unit, onExit: () -> Unit
                     ActionPanel(
                         state = state,
                         anim = anim,
-                        onAction = onAction,
+                        onAction = act,
                         onOpenProperties = { sheet = Sheet.Portfolio },
                         onOpenTrade = { sheet = Sheet.Trade },
                     )
@@ -186,10 +200,10 @@ fun BoardScreen(state: GameState, onAction: (Action) -> Unit, onExit: () -> Unit
         }
 
         if (state.phase == Phase.AUCTION && !anim.busy) {
-            AuctionOverlay(state, canAct, onAction)
+            AuctionOverlay(state, canAct, act)
         }
         if (state.phase == Phase.TRADE && !anim.busy) {
-            TradeOfferOverlay(state, canAct, onAction)
+            TradeOfferOverlay(state, canAct, act)
         }
 
         when (val sh = sheet) {
@@ -211,7 +225,7 @@ fun BoardScreen(state: GameState, onAction: (Action) -> Unit, onExit: () -> Unit
                 viewerId = viewerId,
                 onPropose = { offer ->
                     sheet = Sheet.None
-                    onAction(Action.ProposeTrade(offer))
+                    act(Action.ProposeTrade(offer))
                 },
                 onClose = { sheet = Sheet.None },
             )
@@ -219,7 +233,7 @@ fun BoardScreen(state: GameState, onAction: (Action) -> Unit, onExit: () -> Unit
                 state = state,
                 idx = sh.index,
                 canAct = canAct,
-                onAction = onAction,
+                onAction = act,
                 onClose = { sheet = Sheet.None },
             )
         }
@@ -466,7 +480,7 @@ private fun ActionPanel(
             Phase.AUCTION -> "${p.name} to bid"
             Phase.DEBT -> "${p.name} must pay"
             Phase.TRADE -> "${p.name} to respond"
-            else -> "${p.name}'s turn"
+            else -> if (p.name == "You") "Your turn" else "${p.name}'s turn"
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Canvas(Modifier.size(34.dp)) {

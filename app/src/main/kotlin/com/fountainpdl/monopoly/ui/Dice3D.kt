@@ -5,19 +5,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 private const val FPI = 3.1415927f
 
 /**
- * A real 3D die: a cube rotated with matrices and projected to the screen.
- * progress 0 -> 1 tumbles and bounces, then settles with `value` facing the player.
+ * A casino-style die rendered as a real 3D cube: rounded edges, lit faces with a soft gradient and
+ * a specular glint, recessed glossy pips, a soft contact shadow, and a tumble that bounces across the
+ * table and settles at a slight angle with `value` facing up.
+ * progress 0 -> 1 plays the roll.
  */
 @Composable
 fun Dice3D(value: Int, progress: Float, seed: Int, modifier: Modifier = Modifier) {
@@ -86,30 +92,58 @@ private fun pips(v: Int): List<Pair<Float, Float>> = when (v) {
     else -> listOf(-0.5f to -0.5f, 0.5f to -0.5f, -0.5f to 0f, 0.5f to 0f, -0.5f to 0.5f, 0.5f to 0.5f)
 }
 
+/** A quad with softly rounded corners, built from its four projected corner points. */
+private fun roundedQuad(pts: List<Offset>, r: Float): Path {
+    val path = Path()
+    val n = pts.size
+    for (i in 0 until n) {
+        val prev = pts[(i + n - 1) % n]
+        val cur = pts[i]
+        val next = pts[(i + 1) % n]
+        val a = cur + (prev - cur) * r
+        val b = cur + (next - cur) * r
+        if (i == 0) path.moveTo(a.x, a.y) else path.lineTo(a.x, a.y)
+        path.quadraticBezierTo(cur.x, cur.y, b.x, b.y)
+    }
+    path.close()
+    return path
+}
+
 private fun DrawScope.drawDice(value: Int, p: Float, seed: Int) {
-    val e = 1f - (1f - p) * (1f - p) * (1f - p)
-    val spin = (1f - e) * (5f + (seed % 3)) * FPI
+    // motion: a tumble that slows to a stop, three bounces that die away, a slide in from the side
+    val e = 1f - (1f - p).pow(3)
+    val spin = (1f - e) * (4.2f + (seed % 3) * 0.9f) * FPI
     val rSpin = mul(
-        rotX(spin),
-        mul(rotY(spin * (0.75f + (seed % 4) * 0.1f)), rotZ(spin * (0.5f + ((seed / 3) % 3) * 0.15f))),
+        rotX(spin * (1.0f + (seed % 2) * 0.25f)),
+        mul(rotY(spin * (0.7f + (seed % 4) * 0.12f)), rotZ(spin * (0.45f + ((seed / 3) % 3) * 0.14f))),
     )
-    val rTilt = mul(rotX(-0.55f), rotY(0.6f))
-    val r = mul(rTilt, mul(targetFor(value), rSpin))
+    val yaw = ((seed * 37) % 31 - 15) * FPI / 180f * e          // comes to rest slightly turned
+    val rTilt = mul(rotX(-0.62f), rotY(0.5f))                  // the viewing angle
+    val r = mul(rotZ(yaw), mul(rTilt, mul(targetFor(value), rSpin)))
 
     val dim = size.minDimension
-    val k = dim * 0.26f
-    val bounce = abs(sin(p * FPI * 3f)) * (1f - p) * dim * 0.22f
-    val dx = (1f - e) * (if (seed % 2 == 0) -1f else 1f) * dim * 0.12f
-    val cx = size.width / 2f + dx
-    val cy = size.height / 2f - bounce
+    val k = dim * 0.245f
+    val air = abs(sin(p * FPI * 3.2f)) * (1f - p).pow(1.5f)    // 0 on the table, 1 at the top of a bounce
+    val lift = air * dim * 0.32f
+    val slide = (1f - e) * (if (seed % 2 == 0) -1f else 1f) * dim * 0.55f
+    val cx = size.width / 2f + slide
+    val cy = size.height / 2f - lift
 
-    // soft shadow on the table
-    val shadowA = (0.32f - bounce / dim).coerceIn(0.08f, 0.32f)
-    drawOval(
-        Color.Black.copy(alpha = shadowA),
-        Offset(size.width / 2f - dim * 0.28f + dx, size.height / 2f + dim * 0.30f),
-        Size(dim * 0.56f, dim * 0.14f),
-    )
+    // contact shadow on the table: softer and lighter the higher the die is
+    val floorY = size.height / 2f + dim * 0.30f
+    val shadowA = (0.34f * (1f - air * 0.85f)).coerceIn(0.06f, 0.34f)
+    val spread = 1f + air * 0.5f
+    for (i in 0..3) {
+        val g = 1f + i * 0.28f
+        drawOval(
+            Color.Black.copy(alpha = shadowA * (0.34f - i * 0.07f)),
+            Offset(size.width / 2f + slide * 0.9f - dim * 0.30f * g * spread, floorY - dim * 0.08f * g),
+            Size(dim * 0.60f * g * spread, dim * 0.16f * g),
+        )
+    }
+
+    val light = floatArrayOf(-0.4f, 0.8f, 0.45f)
+    val ll = sqrt(light[0] * light[0] + light[1] * light[1] + light[2] * light[2])
 
     for (v in 1..6) {
         val f = FACES[v - 1]
@@ -124,43 +158,60 @@ private fun DrawScope.drawDice(value: Int, p: Float, seed: Int) {
             return Offset(cx + w[0] * k, cy - w[1] * k)
         }
 
-        val lit = (n[0] * -0.35f + n[1] * 0.75f + n[2] * 0.55f).coerceIn(0f, 1f)
-        val shade = 0.55f + 0.45f * lit
-        val base = Color(0.95f * shade, 0.91f * shade, 0.80f * shade)
-        val edge = Color(0.62f * shade, 0.56f * shade, 0.42f * shade)
+        val lit = ((n[0] * light[0] + n[1] * light[1] + n[2] * light[2]) / ll).coerceIn(0f, 1f)
+        val shade = 0.50f + 0.50f * lit.pow(0.8f)
+        val base = Color(0.97f * shade, 0.94f * shade, 0.85f * shade)
+        val hi = Color((0.97f * shade * 1.07f).coerceAtMost(1f), (0.94f * shade * 1.07f).coerceAtMost(1f), (0.85f * shade * 1.07f).coerceAtMost(1f))
+        val lo = Color(0.97f * shade * 0.80f, 0.94f * shade * 0.80f, 0.85f * shade * 0.80f)
 
-        val outer = Path().apply {
-            moveTo(pt(1f, 1f, 1f).x, pt(1f, 1f, 1f).y)
-            lineTo(pt(-1f, 1f, 1f).x, pt(-1f, 1f, 1f).y)
-            lineTo(pt(-1f, -1f, 1f).x, pt(-1f, -1f, 1f).y)
-            lineTo(pt(1f, -1f, 1f).x, pt(1f, -1f, 1f).y)
-            close()
-        }
-        drawPath(outer, edge)
-        val inner = Path().apply {
-            val t = 0.84f
-            moveTo(pt(t, t, 1f).x, pt(t, t, 1f).y)
-            lineTo(pt(-t, t, 1f).x, pt(-t, t, 1f).y)
-            lineTo(pt(-t, -t, 1f).x, pt(-t, -t, 1f).y)
-            lineTo(pt(t, -t, 1f).x, pt(t, -t, 1f).y)
-            close()
-        }
-        drawPath(inner, base)
-        drawPath(outer, Color.Black.copy(alpha = 0.25f), style = Stroke(width = dim * 0.008f))
+        val corners = listOf(pt(1f, 1f, 1f), pt(-1f, 1f, 1f), pt(-1f, -1f, 1f), pt(1f, -1f, 1f))
+        val face = roundedQuad(corners, 0.26f)
 
-        val pipColor = Color(0.04f * shade + 0.03f, 0.03f * shade + 0.02f, 0.07f * shade + 0.05f)
+        // ivory body with a soft gradient across the face
+        drawPath(face, Brush.linearGradient(listOf(hi, base, lo), start = pt(-1f, 1f, 1f), end = pt(1f, -1f, 1f)))
+        // edge definition: a dark outline and a bright rim on the lit side
+        drawPath(face, Color.Black.copy(alpha = 0.30f), style = Stroke(dim * 0.012f))
+        val inner = roundedQuad(
+            listOf(pt(0.9f, 0.9f, 1f), pt(-0.9f, 0.9f, 1f), pt(-0.9f, -0.9f, 1f), pt(0.9f, -0.9f, 1f)),
+            0.28f,
+        )
+        drawPath(inner, Color.White.copy(alpha = 0.22f * lit), style = Stroke(dim * 0.010f))
+        // specular glint toward the light
+        val glint = roundedQuad(
+            listOf(pt(0.7f, 0.9f, 1f), pt(-0.2f, 0.9f, 1f), pt(-0.2f, 0.45f, 1f), pt(0.7f, 0.45f, 1f)),
+            0.4f,
+        )
+        drawPath(glint, Color.White.copy(alpha = 0.20f * lit * lit))
+
+        // recessed, glossy pips
         for ((a0, b0) in pips(v)) {
-            val pa = a0 * 1.35f
-            val pb = b0 * 1.35f
-            val rad = 0.17f
-            val circle = Path()
-            for (i in 0 until 14) {
-                val ang = i * 2f * FPI / 14f
-                val o = pt(pa + cos(ang) * rad, pb + sin(ang) * rad, 1.01f)
-                if (i == 0) circle.moveTo(o.x, o.y) else circle.lineTo(o.x, o.y)
+            val pa = a0 * 1.32f
+            val pb = b0 * 1.32f
+            val centre = pt(pa, pb, 1f)
+            val radius = 0.17f
+            fun ring(rad: Float, h: Float, da: Float = 0f, db: Float = 0f): Path {
+                val path = Path()
+                for (i in 0 until 16) {
+                    val ang = i * 2f * FPI / 16f
+                    val o = pt(pa + da + cos(ang) * rad, pb + db + sin(ang) * rad, h)
+                    if (i == 0) path.moveTo(o.x, o.y) else path.lineTo(o.x, o.y)
+                }
+                path.close()
+                return path
             }
-            circle.close()
-            drawPath(circle, pipColor)
+            val edge = ring(radius * 1.16f, 1f)
+            val hole = ring(radius, 1f)
+            val rpx = (pt(pa + radius, pb, 1f) - centre).getDistance()
+            drawPath(edge, Color.Black.copy(alpha = 0.18f))                        // shadow rim around the pip
+            drawPath(
+                hole,
+                Brush.radialGradient(
+                    listOf(Color(0xFF050505), Color(0xFF26211D)),
+                    center = centre + Offset(rpx * 0.12f, rpx * 0.18f),
+                    radius = rpx * 1.25f,
+                ),
+            )
+            drawCircle(Color.White.copy(alpha = 0.30f * (0.4f + lit)), rpx * 0.20f, centre + Offset(-rpx * 0.32f, -rpx * 0.34f))
         }
     }
 }
